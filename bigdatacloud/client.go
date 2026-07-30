@@ -19,6 +19,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"runtime"
 	"strconv"
 	"time"
 )
@@ -26,17 +27,48 @@ import (
 const (
 	defaultBaseURL = "https://api-bdc.net/data/"
 	defaultTimeout = 30 * time.Second
+
+	// Version is the SDK version. Bump alongside the git tag when releasing.
+	Version = "0.1.1"
 )
+
+// userAgent identifies official SDK traffic to BigDataCloud,
+// e.g. "bigdatacloud-go/0.1.1 (go1.21.0)".
+var userAgent = fmt.Sprintf("bigdatacloud-go/%s (%s)", Version, runtime.Version())
 
 // APIError is returned when BigDataCloud responds with a non-2xx status.
 type APIError struct {
 	StatusCode int
 	Endpoint   string
 	Body       string
+
+	// Description is the API's own "description" field, when present.
+	// BigDataCloud REST errors are shaped {"status":403,"description":"..."} —
+	// e.g. "access denied or your quota limit has been exceeded".
+	Description string
 }
 
 func (e *APIError) Error() string {
+	if e.Description != "" {
+		return fmt.Sprintf("bigdatacloud: API error %d on '%s': %s",
+			e.StatusCode, e.Endpoint, e.Description)
+	}
 	return fmt.Sprintf("bigdatacloud: API error %d on '%s'", e.StatusCode, e.Endpoint)
+}
+
+// describeError extracts the API's "description" field from an error payload.
+// Returns an empty string when the body is absent or not the expected shape.
+func describeError(body []byte) string {
+	if len(body) == 0 {
+		return ""
+	}
+	var payload struct {
+		Description string `json:"description"`
+	}
+	if err := json.Unmarshal(body, &payload); err != nil {
+		return "" // Non-JSON error body — caller falls back to the generic message.
+	}
+	return payload.Description
 }
 
 // Client is the BigDataCloud API client.
@@ -111,6 +143,9 @@ func (c *Client) get(ctx context.Context, endpoint string, params map[string]str
 		return err
 	}
 	req.Header.Set("Accept", "application/json")
+	req.Header.Set("User-Agent", userAgent)
+	// Go's transport adds Accept-Encoding: gzip and decompresses transparently
+	// when the header is not set explicitly, so we deliberately leave it alone.
 
 	resp, err := c.http.Do(req)
 	if err != nil {
@@ -125,13 +160,18 @@ func (c *Client) get(ctx context.Context, endpoint string, params map[string]str
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return &APIError{
-			StatusCode: resp.StatusCode,
-			Endpoint:   endpoint,
-			Body:       string(body),
+			StatusCode:  resp.StatusCode,
+			Endpoint:    endpoint,
+			Body:        string(body),
+			Description: describeError(body),
 		}
 	}
 
-	return json.Unmarshal(body, dest)
+	if err := json.Unmarshal(body, dest); err != nil {
+		return fmt.Errorf(
+			"bigdatacloud: could not decode the response from '%s': %w", endpoint, err)
+	}
+	return nil
 }
 
 // ── IP Geolocation ────────────────────────────────────────────────────────────

@@ -21,6 +21,7 @@ import (
 	"os"
 	"runtime"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -91,7 +92,7 @@ type Client struct {
 
 // NewClient creates a Client with the given API key and default settings.
 func NewClient(apiKey string) (*Client, error) {
-	if apiKey == "" {
+	if strings.TrimSpace(apiKey) == "" {
 		return nil, fmt.Errorf("bigdatacloud: API key must not be empty")
 	}
 	c := &Client{

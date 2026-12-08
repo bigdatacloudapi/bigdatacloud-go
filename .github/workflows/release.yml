@@ -1,0 +1,37 @@
+# Prepares a Go release. Nothing is uploaded: the module proxy serves a
+# public tag by itself. The publish job is gated by the GitHub environment
+# "release" so a person can review the tag before treating it as released.
+# Pushing the tag is what makes the module fetchable. Do not push a tag
+# until that review is intended.
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26"
+      - run: go test ./...
+      - run: go vet ./...
+
+  publish:
+    needs: test
+    runs-on: ubuntu-latest
+    environment: release
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26"
+      - name: Confirm the module builds
+        run: go build ./... && go vet ./...

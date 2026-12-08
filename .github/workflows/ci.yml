@@ -13,8 +13,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: ${{ github.event_name != 'schedule' }}
 
 jobs:
   test:
@@ -42,7 +42,7 @@ jobs:
       - name: Test
         run: go test ./...
       - name: Coverage check
-        run: python3 scripts/sdk_coverage_check.py --manifest endpoints.json --src bigdatacloud --docs README.md --docs samples --docs testdata
+        run: python3 scripts/sdk_coverage_check.py --manifest endpoints.json --src bigdatacloud --docs README.md --docs samples --docs testdata --docs CHANGELOG.md
 
   live:
     name: live
@@ -56,6 +56,7 @@ jobs:
       - name: Live tests
         env:
           BIGDATACLOUD_API_KEY: ${{ secrets.BIGDATACLOUD_API_KEY }}
+          BIGDATACLOUD_LIVE: "1"
         run: |
           if [ -z "${BIGDATACLOUD_API_KEY}" ]; then
             echo "BIGDATACLOUD_API_KEY is not set; skipping live tests."

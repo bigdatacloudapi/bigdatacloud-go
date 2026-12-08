@@ -9,8 +9,8 @@ import (
 
 func liveClient(t *testing.T) *Client {
 	t.Helper()
-	if os.Getenv("BIGDATACLOUD_API_KEY") == "" {
-		t.Skip("Set BIGDATACLOUD_API_KEY to run live integration tests.")
+	if os.Getenv("BIGDATACLOUD_API_KEY") == "" || os.Getenv("BIGDATACLOUD_LIVE") != "1" {
+		t.Skip("Set BIGDATACLOUD_API_KEY and BIGDATACLOUD_LIVE=1 to run live integration tests.")
 	}
 	c, err := NewClientFromEnvironment()
 	if err != nil {
@@ -79,8 +79,8 @@ func TestLive_CountryInfo(t *testing.T) {
 }
 
 func TestLive_InvalidKey(t *testing.T) {
-	if os.Getenv("BIGDATACLOUD_API_KEY") == "" {
-		t.Skip("Set BIGDATACLOUD_API_KEY to run live integration tests.")
+	if os.Getenv("BIGDATACLOUD_API_KEY") == "" || os.Getenv("BIGDATACLOUD_LIVE") != "1" {
+		t.Skip("Set BIGDATACLOUD_API_KEY and BIGDATACLOUD_LIVE=1 to run live integration tests.")
 	}
 	c, err := NewClient("INVALID")
 	if err != nil {
@@ -88,8 +88,8 @@ func TestLive_InvalidKey(t *testing.T) {
 	}
 	_, err = c.IpGeolocation.Get(context.Background(), ExampleIP, nil)
 	var apiErr *APIError
-	if !errors.As(err, &apiErr) || apiErr.StatusCode != 403 {
-		t.Fatalf("expected HTTP 403, got %v", err)
+	if !errors.As(err, &apiErr) || apiErr.StatusCode != 403 || apiErr.Kind != KindInvalidKey {
+		t.Fatalf("expected HTTP 403 invalid key, got %v", err)
 	}
 	if apiErr.Description == "" {
 		t.Fatal("expected a description")

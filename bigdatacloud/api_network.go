@@ -20,7 +20,10 @@ func (a *NetworkEngineeringAPI) GetAsnInfoFull(ctx context.Context, asn string, 
 		q.i64("peersCap", opts.PeersCap)
 	}
 	var out AsnInfoFullResponse
-	return &out, a.c.get(ctx, "asn-info-full", q, &out)
+	if err := a.c.get(ctx, "asn-info-full", q, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
 }
 
 // GetReceivingFrom returns one page of upstream providers.
@@ -31,7 +34,10 @@ func (a *NetworkEngineeringAPI) GetReceivingFrom(ctx context.Context, asn string
 		return nil, err
 	}
 	var out AsnReceivingFromResponse
-	return &out, a.c.get(ctx, "asn-info-receiving-from", q, &out)
+	if err := a.c.get(ctx, "asn-info-receiving-from", q, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
 }
 
 // GetTransitTo returns one page of downstream networks.
@@ -42,7 +48,10 @@ func (a *NetworkEngineeringAPI) GetTransitTo(ctx context.Context, asn string, op
 		return nil, err
 	}
 	var out AsnTransitResponse
-	return &out, a.c.get(ctx, "asn-info-transit-to", q, &out)
+	if err := a.c.get(ctx, "asn-info-transit-to", q, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
 }
 
 func peerPage(asn string, opts *PeerPageOptions) (query, error) {
@@ -86,7 +95,10 @@ func (a *NetworkEngineeringAPI) GetAsnRankList(ctx context.Context, opts *RankLi
 		q.str("localityLanguage", opts.LocalityLanguage)
 	}
 	var out AsnRankListResponse
-	return &out, a.c.get(ctx, "asn-rank-list", q, &out)
+	if err := a.c.get(ctx, "asn-rank-list", q, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
 }
 
 // GetBgpPrefixes returns a page of active BGP prefixes.
@@ -110,14 +122,20 @@ func (a *NetworkEngineeringAPI) GetBgpPrefixes(ctx context.Context, opts *BgpPre
 		q.boolean("isv4", opts.IsV4)
 	}
 	var out PrefixesListResponse
-	return &out, a.c.get(ctx, "prefixes-list", q, &out)
+	if err := a.c.get(ctx, "prefixes-list", q, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
 }
 
 // GetAddressSpaceStatsIpv4 returns IPv4 address-space monitoring statistics.
 // The endpoint takes no parameters.
 func (a *NetworkEngineeringAPI) GetAddressSpaceStatsIpv4(ctx context.Context) (*AddressSpaceStatsIpv4, error) {
 	var out AddressSpaceStatsIpv4
-	return &out, a.c.get(ctx, "address-space-stats-ipv4", nil, &out)
+	if err := a.c.get(ctx, "address-space-stats-ipv4", nil, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
 }
 
 // GetNetworksByCidr returns the networks announced inside a CIDR block.
@@ -134,13 +152,19 @@ func (a *NetworkEngineeringAPI) GetNetworksByCidr(ctx context.Context, cidr stri
 		if err := checkOffset(opts.SubnetsOffset); err != nil {
 			return nil, err
 		}
+		if opts.DepthLimit != nil && *opts.DepthLimit < 1 {
+			return nil, configErr("depthLimit must be 1 or more")
+		}
 		q.i64("depthLimit", opts.DepthLimit)
 		q.str("localityLanguage", opts.LocalityLanguage)
 		q.i64("subnetsBatchSize", opts.SubnetsBatchSize)
 		q.i64("subnetsOffset", opts.SubnetsOffset)
 	}
 	var out NetworkByCIDRResponse
-	return &out, a.c.get(ctx, "network-by-cidr", q, &out)
+	if err := a.c.get(ctx, "network-by-cidr", q, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
 }
 
 // GetTorExitNodes returns a page of geolocated Tor exit nodes.
@@ -161,5 +185,8 @@ func (a *NetworkEngineeringAPI) GetTorExitNodes(ctx context.Context, opts *TorLi
 		q.str("localityLanguage", opts.LocalityLanguage)
 	}
 	var out TorExitNodesResponse
-	return &out, a.c.get(ctx, "tor-exit-nodes-list", q, &out)
+	if err := a.c.get(ctx, "tor-exit-nodes-list", q, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
 }

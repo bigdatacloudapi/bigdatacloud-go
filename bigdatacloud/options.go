@@ -1,6 +1,7 @@
 package bigdatacloud
 
 import (
+	"math"
 	"strconv"
 	"strings"
 )
@@ -118,6 +119,9 @@ func requireText(name, value string) error {
 }
 
 func requireCoords(latitude, longitude float64) error {
+	if math.IsNaN(latitude) || math.IsNaN(longitude) || math.IsInf(latitude, 0) || math.IsInf(longitude, 0) {
+		return configErr("latitude and longitude must be finite numbers")
+	}
 	if latitude < -90 || latitude > 90 {
 		return configErr("latitude must be between -90 and 90")
 	}

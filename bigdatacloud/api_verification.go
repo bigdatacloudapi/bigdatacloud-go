@@ -13,7 +13,10 @@ func (a *VerificationAPI) VerifyEmail(ctx context.Context, emailAddress string) 
 	q := query{}
 	q.str("emailAddress", emailAddress)
 	var out EmailVerificationResponse
-	return &out, a.c.get(ctx, "email-verify", q, &out)
+	if err := a.c.get(ctx, "email-verify", q, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
 }
 
 // ValidatePhone validates a phone number in a known country.
@@ -30,7 +33,10 @@ func (a *VerificationAPI) ValidatePhone(ctx context.Context, number, countryCode
 	q.str("countryCode", countryCode)
 	q.language(opts)
 	var out PhoneValidationResponse
-	return &out, a.c.get(ctx, "phone-number-validate", q, &out)
+	if err := a.c.get(ctx, "phone-number-validate", q, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
 }
 
 // ValidatePhoneByIp validates a phone number, using ip for the country when set.
@@ -46,5 +52,8 @@ func (a *VerificationAPI) ValidatePhoneByIp(ctx context.Context, number string, 
 		q.str("localityLanguage", opts.LocalityLanguage)
 	}
 	var out PhoneValidationResponse
-	return &out, a.c.get(ctx, "phone-number-validate-by-ip", q, &out)
+	if err := a.c.get(ctx, "phone-number-validate-by-ip", q, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
 }

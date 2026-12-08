@@ -40,13 +40,37 @@ func (n *BigCount) UnmarshalJSON(data []byte) error {
 
 // MarshalJSON writes the exact decimal integer.
 func (n BigCount) MarshalJSON() ([]byte, error) {
-	return []byte(n.String()), nil
+	i := big.Int(n)
+	return []byte(i.String()), nil
 }
 
-// String returns the exact decimal form.
-func (n BigCount) String() string {
-	i := big.Int(n)
+// String returns the exact decimal form. A nil pointer returns an empty
+// string rather than panicking.
+func (n *BigCount) String() string {
+	if n == nil {
+		return ""
+	}
+	i := big.Int(*n)
 	return i.String()
+}
+
+// IsUint64 reports whether n is nil-safe to read as a uint64.
+func (n *BigCount) IsUint64() bool {
+	if n == nil {
+		return false
+	}
+	i := big.Int(*n)
+	return i.Sign() >= 0 && i.BitLen() <= 64
+}
+
+// Uint64 returns n as a uint64. The boolean is false when n is nil, negative,
+// or wider than 64 bits, and the integer result is then 0.
+func (n *BigCount) Uint64() (uint64, bool) {
+	if !n.IsUint64() {
+		return 0, false
+	}
+	i := big.Int(*n)
+	return i.Uint64(), true
 }
 
 // Int returns a copy of the value, or nil when n is nil.

@@ -332,7 +332,7 @@ func TestEndpoints_WireAndFixtures(t *testing.T) {
 			assertQuery(t, hits[0].query, tc.allWant)
 
 			dest := fixtureDest(tc.id)
-			if err := json.Unmarshal(body, dest); err != nil {
+			if err := decodeResponse(body, dest); err != nil {
 				t.Fatal(err)
 			}
 			var js any
@@ -531,10 +531,11 @@ func fieldsByJSON(t reflect.Type) map[string]reflect.StructField {
 
 func rawExtra(dest any) (map[string]json.RawMessage, json.RawMessage) {
 	v := reflect.ValueOf(dest)
+	extra := v.MethodByName("Extra").Call(nil)[0].Interface().(map[string]json.RawMessage)
 	if v.Kind() == reflect.Ptr {
 		v = v.Elem()
 	}
-	return v.FieldByName("Extra").Interface().(map[string]json.RawMessage), v.FieldByName("Raw").Interface().(json.RawMessage)
+	return extra, v.FieldByName("Raw").Interface().(json.RawMessage)
 }
 
 func assertNestedExtras(t *testing.T, v reflect.Value) {

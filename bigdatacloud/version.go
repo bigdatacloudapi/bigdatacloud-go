@@ -10,7 +10,6 @@ import (
 const Version = "0.2.0"
 
 // ExampleIP is the sample IPv4 address used by live tests and sample programs.
-// It is pending final owner approval. Change this constant to replace it.
 const ExampleIP = "54.91.86.70"
 
 // Further sample values used by the sample programs. They match the public docs.

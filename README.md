@@ -45,7 +45,7 @@ func main() {
 
 The key is read from the environment variable `BIGDATACLOUD_API_KEY`.
 
-`54.91.86.70` is the documented example address (pending final approval). Sample programs use `bigdatacloud.ExampleIP`, which holds the same value.
+`54.91.86.70` is the documented example address. Sample programs use `bigdatacloud.ExampleIP`, which holds the same value.
 
 ## Authentication
 
@@ -53,7 +53,7 @@ The key is read from the environment variable `BIGDATACLOUD_API_KEY`.
 
 The keyed API is for server-side code. Do not put a key in a browser, a mobile app, or any other client that ships to end users. Keyless client-side packages for browsers and apps are listed on the [SDK page](https://www.bigdatacloud.com/sdk).
 
-Optional settings: `WithBaseURL` (default `https://api-bdc.net`), `WithTimeout` (default 30 seconds), `WithMaxRetries` (default 2), and `WithHTTPClient`.
+Optional settings: `WithBaseURL` (default `https://api-bdc.net`; https is required except for a loopback host), `WithTimeout` (default 30 seconds, covering the response body), `WithMaxRetries` (default 2 extra attempts after the first), and `WithHTTPClient`. Redirects are not followed, so the key is never sent to another URL.
 
 ## All endpoints
 
@@ -88,9 +88,7 @@ Go group fields are `IpGeolocation`, `NetworkEngineering`, `Verification`, and `
 | reverseGeocoding | `ReverseGeocodeWithTimezone` | `/data/reverse-geocode-with-timezone` | [docs](https://www.bigdatacloud.com/docs/reverse-geocoding/reverse-geocode-with-timezone) |
 | reverseGeocoding | `GetTimezoneByLocation` | `/data/timezone-by-location` | [docs](https://www.bigdatacloud.com/docs/reverse-geocoding/timezone-by-location-api) |
 
-`GetReceivingFrom` and `GetTransitTo` always send `batchSize` and `offset`. Nil options use 10 and 0. `batchSize` above the documented maximum is rejected before the request.
-
-There is also `Client.Request(ctx, path, params)`, which returns the raw JSON for any path under `/data/`.
+`GetReceivingFrom` and `GetTransitTo` always send `batchSize` and `offset`. Nil options use 10 and 0. `batchSize` above the documented maximum is rejected before the request. `depthLimit`, when set, must be 1 or more.
 
 ## Common recipes
 
@@ -104,7 +102,7 @@ for i, ring := range bdc.SplitIntoPolygons(geo.ConfidenceArea) {
 }
 ```
 
-Page through a list. Leave the next offset at `Total` when you have read every row:
+Page through a list. Add the number of rows in this page to `offset` for the next call. Stop when `offset` has reached `Total`, or when the page is empty:
 
 ```go
 var offset int64
@@ -113,7 +111,9 @@ page, err := client.NetworkEngineering.GetAsnRankList(ctx, &bdc.RankListOptions{
     BatchSize: &batch, Offset: &offset, Sort: "rank", Order: "asc",
 })
 if err != nil { log.Fatal(err) }
-fmt.Println(page.Total, len(page.ASNs))
+if page.Total != nil {
+    fmt.Println(*page.Total, len(page.ASNs))
+}
 ```
 
 Hazard report. Booleans are pointers: nil means the field was absent, not false.
@@ -124,7 +124,9 @@ if err != nil { log.Fatal(err) }
 if report.IsAnycast != nil {
     fmt.Println("anycast", *report.IsAnycast)
 }
-fmt.Println("hosting likelihood", report.HostingLikelihood)
+if report.HostingLikelihood != nil {
+    fmt.Println("hosting likelihood", *report.HostingLikelihood)
+}
 ```
 
 Reverse geocoding uses Adelaide coordinates in the docs sample:
@@ -151,10 +153,10 @@ Failures are `*bdc.APIError`. `errors.Is` matches a sentinel, and `errors.As` ex
 | `AccessDenied` | `ErrAccessDenied` | Any other 403 |
 | `NotFound` | `ErrNotFound` | 404 |
 | `InvalidRequest` | `ErrInvalidRequest` | 400, 401, 405, 406, and other 4xx |
-| `Server` | `ErrServer` | 5xx after retries, or a response that is not valid JSON |
+| `Server` | `ErrServer` | Any 5xx after retries, an unexpected redirect, or a 2xx body that is empty, null, or not JSON |
 | `Network` | `ErrNetwork` | Connection failure or timeout. The query string is omitted |
 
-Only idempotent GETs are retried, and only on a network error or HTTP 500, 502, 503, or 504. The wait is exponential with jitter, at most `maxRetries` extra attempts.
+Only idempotent GETs are retried, and only on a network error or any HTTP 5xx status. The wait is exponential with jitter, capped at 2 seconds, and at most `maxRetries` extra attempts. 3xx and 4xx responses, including 429, are not retried. A response body larger than 32 MiB is a server error and is not retried.
 
 ```go
 geo, err := client.IpGeolocation.Get(ctx, "54.91.86.70", nil)
@@ -165,11 +167,16 @@ if errors.As(err, &apiErr) { log.Printf("%s %d %s", apiErr.Kind, apiErr.StatusCo
 
 ## Raw and extra fields
 
-Every response object keeps the original JSON on `Raw` and any key the typed model does not know on `Extra` (nested objects included). A field added by the API is readable the day it ships. Missing booleans, numbers, and strings stay nil. A JSON null never becomes false, 0, or an empty string. `totalAddresses`, `totalAnnounced`, and `size` are `*BigCount` values, so an IPv6 count larger than 64 bits is kept exactly.
+A top-level response keeps the original JSON on `Raw`. `Extra()` returns top-level keys the typed model does not know, matched without regard to case. Nested unknown keys stay inside `Raw` and are not copied onto each object. Missing booleans, numbers, and strings stay nil. A JSON null never becomes false, 0, or an empty string. `totalAddresses`, `totalAnnounced`, and `size` are `*BigCount` values, so an IPv6 count larger than 64 bits is kept exactly.
+
+Encoding a response with `json.Marshal` does not write `Raw` or unknown fields back out. Nil pointers are encoded as JSON null. Use `Raw` when the original document is required.
+
+`Value` returns the value behind a pointer, or the zero value when the pointer is nil.
 
 ```go
-fmt.Println(string(geo.Extra["someFutureField"]))
+fmt.Println(string(geo.Extra()["someFutureField"]))
 fmt.Println(string(geo.Raw))
+fmt.Println(bdc.Value(geo.Country.Name))
 ```
 
 ## Versioning and changelog
@@ -191,7 +198,7 @@ API documentation: [bigdatacloud.com/docs](https://www.bigdatacloud.com/docs).
 ```bash
 go build ./... && go vet ./...
 go test ./...
-python3 scripts/sdk_coverage_check.py --manifest endpoints.json --src bigdatacloud --docs README.md --docs samples --docs testdata
+python3 scripts/sdk_coverage_check.py --manifest endpoints.json --src bigdatacloud --docs README.md --docs samples --docs testdata --docs CHANGELOG.md
 ```
 
 `go build ./... && go vet ./...` is the local release dry run. The release workflow builds and vets on a `v*` tag and then waits on the GitHub environment `release`. The module proxy serves the tag itself; nothing is uploaded to a registry from this repository.

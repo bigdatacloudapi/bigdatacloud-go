@@ -23,7 +23,15 @@ jobs:
           go-version: "1.26"
       - run: go test ./...
       - run: go vet ./...
-      - run: python3 scripts/sdk_coverage_check.py --manifest endpoints.json --src bigdatacloud --docs README.md --docs samples --docs testdata
+      - name: Confirm the tag matches Version
+        run: |
+          ver=$(sed -n 's/^const Version = "\(.*\)"$/\1/p' bigdatacloud/version.go)
+          tag="${GITHUB_REF_NAME#v}"
+          if [ "$tag" != "$ver" ]; then
+            echo "tag ${GITHUB_REF_NAME} does not match Version ${ver}"
+            exit 1
+          fi
+      - run: python3 scripts/sdk_coverage_check.py --manifest endpoints.json --src bigdatacloud --docs README.md --docs samples --docs testdata --docs CHANGELOG.md
 
   publish:
     needs: test

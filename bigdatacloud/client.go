@@ -2,7 +2,7 @@ package bigdatacloud
 
 import (
 	"context"
-	"encoding/json"
+	"errors"
 	"io"
 	"math/rand"
 	"net/http"
@@ -13,10 +13,16 @@ import (
 	"time"
 )
 
-const defaultTimeout = 30 * time.Second
+const (
+	defaultTimeout   = 30 * time.Second
+	maxResponseBytes = 32 << 20
+	maxBackoff       = 2 * time.Second
+)
 
 // Client is the BigDataCloud API client. Create it with NewClient or
 // NewClientFromEnvironment and reuse it. It is safe for concurrent use.
+//
+// The API key is not included in fmt output or JSON encoding.
 type Client struct {
 	apiKey     string
 	baseURL    string
@@ -24,8 +30,8 @@ type Client struct {
 	maxRetries int
 	retryBase  time.Duration
 
-	// ownsHTTP is true when NewClient created http. Close uses it so a
-	// transport supplied with WithHTTPClient is left to its owner.
+	// ownsHTTP is true when NewClient created the transport. Close uses it so
+	// a transport supplied with WithHTTPClient is left to its owner.
 	ownsHTTP bool
 
 	// IpGeolocation is the IP geolocation group.
@@ -36,6 +42,18 @@ type Client struct {
 	Verification *VerificationAPI
 	// ReverseGeocoding is the reverse geocoding group.
 	ReverseGeocoding *ReverseGeocodingAPI
+}
+
+// String omits the API key.
+func (c *Client) String() string { return "bigdatacloud.Client" }
+
+// GoString omits the API key.
+func (c *Client) GoString() string { return "bigdatacloud.Client{}" }
+
+// MarshalJSON omits the API key and does not follow the group pointers,
+// which point back at this client.
+func (c *Client) MarshalJSON() ([]byte, error) {
+	return []byte(`{"client":"bigdatacloud"}`), nil
 }
 
 type clientOptions struct {
@@ -50,33 +68,41 @@ type clientOptions struct {
 type Option func(*clientOptions)
 
 // WithBaseURL sets the API origin. The default is https://api-bdc.net.
+// The value must be an absolute https URL with a host. http is accepted only
+// for localhost, 127.0.0.1, and ::1.
 func WithBaseURL(baseURL string) Option {
 	return func(o *clientOptions) { o.baseURL = strings.TrimRight(strings.TrimSpace(baseURL), "/") }
 }
 
-// WithTimeout sets the HTTP client timeout. The default is 30 seconds.
-// Ignored when WithHTTPClient supplies the transport.
+// WithTimeout sets the HTTP client timeout for the whole attempt, including
+// the response body. The default is 30 seconds. Ignored when WithHTTPClient
+// supplies the client; that client's own timeout is used instead.
 func WithTimeout(timeout time.Duration) Option {
 	return func(o *clientOptions) { o.timeout = timeout }
 }
 
-// WithMaxRetries sets how many extra attempts follow a network error or
-// HTTP 500, 502, 503, or 504. The default is 2. Zero disables retries.
+// WithMaxRetries sets how many extra attempts follow a network error or any
+// HTTP 5xx. The default is 2, so a call is attempted 3 times. Zero disables
+// retries. 3xx and 4xx responses, including 429, are not retried.
 func WithMaxRetries(n int) Option {
 	return func(o *clientOptions) { o.maxRetries = n }
 }
 
-// WithHTTPClient uses the supplied client for requests. The caller owns its
-// timeout and redirect policy. The API key is still set on each request.
+// WithHTTPClient uses a shallow copy of the supplied client. The copy does
+// not follow redirects, so the API key is never sent to another URL. The
+// caller's client is not modified. WithTimeout does not replace the supplied
+// client's timeout.
 func WithHTTPClient(h *http.Client) Option {
 	return func(o *clientOptions) { o.httpClient = h }
 }
 
-// NewClient builds a client for apiKey. An empty key fails before any request.
+// NewClient builds a client for apiKey. An empty key, a key containing a
+// character outside the printable ASCII range, or a base URL that is not
+// https (except loopback http) fails before any request.
 func NewClient(apiKey string, opts ...Option) (*Client, error) {
 	apiKey = strings.TrimSpace(apiKey)
-	if apiKey == "" {
-		return nil, configErr("api key must not be empty")
+	if err := validateKey(apiKey); err != nil {
+		return nil, err
 	}
 	cfg := clientOptions{
 		baseURL:    defaultBaseURL,
@@ -89,8 +115,8 @@ func NewClient(apiKey string, opts ...Option) (*Client, error) {
 			opt(&cfg)
 		}
 	}
-	if cfg.baseURL == "" {
-		return nil, configErr("base URL must not be empty")
+	if err := validateBaseURL(cfg.baseURL); err != nil {
+		return nil, err
 	}
 	if cfg.maxRetries < 0 {
 		return nil, configErr("maxRetries must be zero or greater")
@@ -98,23 +124,76 @@ func NewClient(apiKey string, opts ...Option) (*Client, error) {
 	if cfg.timeout < 0 {
 		return nil, configErr("timeout must be zero or greater")
 	}
-	httpClient := cfg.httpClient
-	if httpClient == nil {
-		httpClient = &http.Client{Timeout: cfg.timeout, CheckRedirect: dropKeyOnCrossHostRedirect}
-	}
+	httpClient, owns := httpClientFor(cfg)
 	c := &Client{
 		apiKey:     apiKey,
 		baseURL:    cfg.baseURL,
 		http:       httpClient,
 		maxRetries: cfg.maxRetries,
 		retryBase:  cfg.retryBase,
-		ownsHTTP:   cfg.httpClient == nil,
+		ownsHTTP:   owns,
 	}
 	c.IpGeolocation = &IpGeolocationAPI{c: c}
 	c.NetworkEngineering = &NetworkEngineeringAPI{c: c}
 	c.Verification = &VerificationAPI{c: c}
 	c.ReverseGeocoding = &ReverseGeocodingAPI{c: c}
 	return c, nil
+}
+
+func validateKey(apiKey string) error {
+	if apiKey == "" {
+		return configErr("api key must not be empty")
+	}
+	for _, r := range apiKey {
+		if r < 0x21 || r > 0x7E {
+			return configErr("api key contains a character that is not allowed")
+		}
+	}
+	return nil
+}
+
+func validateBaseURL(raw string) error {
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme == "" || u.Host == "" || u.Hostname() == "" {
+		return configErr("base URL must be an absolute https URL")
+	}
+	switch strings.ToLower(u.Scheme) {
+	case "https":
+		return nil
+	case "http":
+		switch strings.ToLower(u.Hostname()) {
+		case "localhost", "127.0.0.1", "::1":
+			return nil
+		default:
+			return configErr("base URL must use https except for a loopback host")
+		}
+	default:
+		return configErr("base URL must use https")
+	}
+}
+
+func httpClientFor(cfg clientOptions) (*http.Client, bool) {
+	if cfg.httpClient == nil {
+		return &http.Client{
+			Timeout:       cfg.timeout,
+			Transport:     ownedTransport(),
+			CheckRedirect: refuseRedirect,
+		}, true
+	}
+	clone := *cfg.httpClient
+	clone.CheckRedirect = refuseRedirect
+	return &clone, false
+}
+
+func ownedTransport() *http.Transport {
+	if dt, ok := http.DefaultTransport.(*http.Transport); ok {
+		return dt.Clone()
+	}
+	return &http.Transport{Proxy: http.ProxyFromEnvironment, ForceAttemptHTTP2: true}
+}
+
+func refuseRedirect(*http.Request, []*http.Request) error {
+	return http.ErrUseLastResponse
 }
 
 // NewClientFromEnvironment reads BIGDATACLOUD_API_KEY and returns a client.
@@ -127,8 +206,7 @@ func NewClientFromEnvironment(opts ...Option) (*Client, error) {
 }
 
 // Close closes idle keep-alive connections on the transport this client
-// created. A transport supplied with WithHTTPClient is not closed; that
-// client still owns it.
+// created. A client supplied with WithHTTPClient is not closed.
 func (c *Client) Close() {
 	if c == nil || !c.ownsHTTP || c.http == nil {
 		return
@@ -136,78 +214,73 @@ func (c *Client) Close() {
 	c.http.CloseIdleConnections()
 }
 
-// Request performs a GET for a path under /data/ and returns the raw JSON.
-// Optional params are sent as given. The API key is attached as a header.
-// Paths outside /data/ are rejected before any request.
-func (c *Client) Request(ctx context.Context, endpointPath string, params map[string]string) (json.RawMessage, error) {
+func (c *Client) get(ctx context.Context, endpointPath string, params query, dest any) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	for k := range params {
 		if strings.EqualFold(k, "key") {
-			return nil, configErr("the api key is sent in the x-bdc-key header and cannot be passed as a parameter")
+			return configErr("the api key is sent in the x-bdc-key header and cannot be passed as a parameter")
 		}
 	}
 	p, err := normaliseDataPath(endpointPath)
 	if err != nil {
-		return nil, err
+		return err
+	}
+	var raw map[string]string
+	if params != nil {
+		raw = map[string]string(params)
 	}
 	attempts := c.maxRetries + 1
 	var last *APIError
 	for i := 0; i < attempts; i++ {
 		if i > 0 {
 			if err := c.pause(ctx, p, i); err != nil {
-				return nil, err
+				return err
 			}
 		}
-		body, status, reqErr := c.once(ctx, p, params)
+		body, status, reqErr := c.once(ctx, p, raw)
 		if reqErr != nil {
+			if errors.Is(reqErr, errBodyTooLarge) {
+				return &APIError{Kind: KindServer, StatusCode: status, Endpoint: p, Description: "response is larger than 32 MiB", cause: reqErr}
+			}
 			if ctx.Err() != nil {
-				return nil, c.networkErr(p, ctx.Err())
+				return c.networkErr(p, ctx.Err())
 			}
 			last = c.networkErr(p, reqErr)
 			continue
 		}
+		if status >= 300 && status < 400 {
+			return &APIError{Kind: KindServer, StatusCode: status, Endpoint: p, Description: "unexpected redirect"}
+		}
 		if status >= 200 && status < 300 {
-			return json.RawMessage(body), nil
+			if dest == nil {
+				return nil
+			}
+			if err := decodeResponse(body, dest); err != nil {
+				return &APIError{
+					Kind:        KindServer,
+					Endpoint:    p,
+					Description: "could not decode the response",
+					cause:       err,
+				}
+			}
+			return nil
 		}
 		apiErr := c.httpErr(status, p, body)
 		if retryableStatus(status) && i < attempts-1 {
 			last = apiErr
 			continue
 		}
-		return nil, apiErr
+		return apiErr
 	}
 	if last == nil {
 		last = c.networkErr(p, errString("request failed"))
 	}
-	return nil, last
+	return last
 }
 
-func (c *Client) get(ctx context.Context, endpointPath string, params query, dest any) error {
-	var raw map[string]string
-	if params != nil {
-		raw = map[string]string(params)
-	}
-	body, err := c.Request(ctx, endpointPath, raw)
-	if err != nil {
-		return err
-	}
-	if dest == nil {
-		return nil
-	}
-	if err := json.Unmarshal(body, dest); err != nil {
-		// A malformed or non-JSON body is a server failure. It is not an
-		// invalid request, and it is always an *APIError.
-		return &APIError{
-			Kind:        KindServer,
-			Endpoint:    endpointPath,
-			Description: c.redact("could not decode the response: " + err.Error()),
-			cause:       err,
-		}
-	}
-	return nil
-}
+var errBodyTooLarge = errors.New("bigdatacloud: response is larger than 32 MiB")
 
 type errString string
 
@@ -237,9 +310,12 @@ func (c *Client) once(ctx context.Context, endpointPath string, params map[strin
 		return nil, 0, err
 	}
 	defer resp.Body.Close()
-	body, err := io.ReadAll(resp.Body)
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes+1))
 	if err != nil {
 		return nil, resp.StatusCode, err
+	}
+	if int64(len(body)) > maxResponseBytes {
+		return nil, resp.StatusCode, errBodyTooLarge
 	}
 	return body, resp.StatusCode, nil
 }
@@ -249,8 +325,25 @@ func (c *Client) pause(ctx context.Context, endpointPath string, attempt int) er
 	if base <= 0 {
 		base = time.Millisecond
 	}
-	d := base << (attempt - 1)
-	jitter := time.Duration(rand.Int63n(int64(d/2) + 1))
+	shift := attempt - 1
+	if shift > 16 {
+		shift = 16
+	}
+	d := base << shift
+	if d <= 0 || d > maxBackoff {
+		d = maxBackoff
+	}
+	half := d / 2
+	if half < 1 {
+		half = 1
+	}
+	jitter := time.Duration(rand.Int63n(int64(half) + 1))
+	if d+jitter > maxBackoff {
+		jitter = maxBackoff - d
+		if jitter < 0 {
+			jitter = 0
+		}
+	}
 	timer := time.NewTimer(d + jitter)
 	defer timer.Stop()
 	select {
@@ -280,28 +373,7 @@ func (c *Client) redact(s string) string {
 	if c == nil || c.apiKey == "" || s == "" || !strings.Contains(s, c.apiKey) {
 		return s
 	}
-	repl := "****"
-	if len(c.apiKey) > 4 {
-		repl = c.apiKey[:4] + "…"
-	}
-	return strings.ReplaceAll(s, c.apiKey, repl)
-}
-
-func dropKeyOnCrossHostRedirect(req *http.Request, via []*http.Request) error {
-	if len(via) >= 10 {
-		return errString("bigdatacloud: stopped after 10 redirects")
-	}
-	if len(via) > 0 && !sameHost(req.URL, via[0].URL) {
-		req.Header.Del(apiKeyHeader)
-	}
-	return nil
-}
-
-func sameHost(a, b *url.URL) bool {
-	if a == nil || b == nil {
-		return false
-	}
-	return strings.EqualFold(a.Host, b.Host)
+	return strings.ReplaceAll(s, c.apiKey, "[redacted]")
 }
 
 func normaliseDataPath(endpointPath string) (string, error) {
@@ -309,7 +381,7 @@ func normaliseDataPath(endpointPath string) (string, error) {
 	if endpointPath == "" {
 		return "", configErr("path must not be empty")
 	}
-	if strings.Contains(endpointPath, "://") || strings.ContainsAny(endpointPath, "?#\\") {
+	if strings.Contains(endpointPath, "://") || strings.ContainsAny(endpointPath, "?#\\%") {
 		return "", configErr("path must be under /data/")
 	}
 	if !strings.HasPrefix(endpointPath, "/") {

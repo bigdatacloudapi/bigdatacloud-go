@@ -12,7 +12,7 @@ func TestIPv6AddressCounts(t *testing.T) {
 	t.Run("confidence", func(t *testing.T) {
 		body := readFixture(t, "ipv6-with-confidence")
 		c, _ := newClientServer(t, 200, body, 0)
-		geo, err := c.IpGeolocation.GetWithConfidenceArea(ctx, "2001:db8:4860::8888", nil)
+		geo, err := c.IpGeolocation.GetWithConfidenceArea(ctx, "2001:db8::1", nil)
 		if err != nil {
 			var apiErr *APIError
 			if !errors.As(err, &apiErr) {

@@ -118,7 +118,10 @@ func stripQuery(s string) string {
 	return requestQuery.ReplaceAllString(s, "")
 }
 
-const genericKeyDenied = "access denied or your quota limit has been exceeded"
+const (
+	genericKeyDenied      = "access denied or your quota limit has been exceeded"
+	genericKeyDeniedShort = "access denied or your quota limit has exceeded"
+)
 
 func classifyStatus(status int, description string) ErrorKind {
 	switch status {
@@ -127,7 +130,7 @@ func classifyStatus(status int, description string) ErrorKind {
 		switch {
 		case strings.Contains(d, "monthly") && strings.Contains(d, "reached"):
 			return KindQuotaExceeded
-		case strings.Contains(d, genericKeyDenied):
+		case strings.Contains(d, genericKeyDenied), strings.Contains(d, genericKeyDeniedShort):
 			return KindInvalidKey
 		default:
 			return KindAccessDenied
@@ -154,12 +157,7 @@ func normaliseDescription(s string) string {
 }
 
 func retryableStatus(status int) bool {
-	switch status {
-	case 500, 502, 503, 504:
-		return true
-	default:
-		return false
-	}
+	return status >= 500 && status <= 599
 }
 
 func describeError(body []byte) string {

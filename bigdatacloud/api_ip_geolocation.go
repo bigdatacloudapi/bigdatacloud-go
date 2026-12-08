@@ -12,7 +12,10 @@ func (a *IpGeolocationAPI) Get(ctx context.Context, ip string, opts *LanguageOpt
 	q.str("ip", ip)
 	q.language(opts)
 	var out IpGeolocationResponse
-	return &out, a.c.get(ctx, "ip-geolocation", q, &out)
+	if err := a.c.get(ctx, "ip-geolocation", q, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
 }
 
 // GetFull returns geolocation, the confidence area, and the hazard report.
@@ -21,7 +24,10 @@ func (a *IpGeolocationAPI) GetFull(ctx context.Context, ip string, opts *Languag
 	q.str("ip", ip)
 	q.language(opts)
 	var out IpGeolocationFullResponse
-	return &out, a.c.get(ctx, "ip-geolocation-full", q, &out)
+	if err := a.c.get(ctx, "ip-geolocation-full", q, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
 }
 
 // GetWithConfidenceArea returns geolocation and the confidence area.
@@ -30,7 +36,10 @@ func (a *IpGeolocationAPI) GetWithConfidenceArea(ctx context.Context, ip string,
 	q.str("ip", ip)
 	q.language(opts)
 	var out IpGeolocationWithConfidenceResponse
-	return &out, a.c.get(ctx, "ip-geolocation-with-confidence", q, &out)
+	if err := a.c.get(ctx, "ip-geolocation-with-confidence", q, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
 }
 
 // GetCountryByIp returns the country for an IP address.
@@ -39,7 +48,10 @@ func (a *IpGeolocationAPI) GetCountryByIp(ctx context.Context, ip string, opts *
 	q.str("ip", ip)
 	q.language(opts)
 	var out CountryByIPResponse
-	return &out, a.c.get(ctx, "country-by-ip", q, &out)
+	if err := a.c.get(ctx, "country-by-ip", q, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
 }
 
 // GetCountryInfo returns the country record for an ISO code.
@@ -51,7 +63,10 @@ func (a *IpGeolocationAPI) GetCountryInfo(ctx context.Context, code string, opts
 	q.str("code", code)
 	q.language(opts)
 	var out Country
-	return &out, a.c.get(ctx, "country-info", q, &out)
+	if err := a.c.get(ctx, "country-info", q, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
 }
 
 // GetHazardReport returns the hazard report for an IP address.
@@ -59,7 +74,10 @@ func (a *IpGeolocationAPI) GetHazardReport(ctx context.Context, ip string) (*Haz
 	q := query{}
 	q.str("ip", ip)
 	var out HazardReport
-	return &out, a.c.get(ctx, "hazard-report", q, &out)
+	if err := a.c.get(ctx, "hazard-report", q, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
 }
 
 // GetUserRisk returns a short risk assessment for an IP address.
@@ -67,7 +85,10 @@ func (a *IpGeolocationAPI) GetUserRisk(ctx context.Context, ip string) (*UserRis
 	q := query{}
 	q.str("ip", ip)
 	var out UserRisk
-	return &out, a.c.get(ctx, "user-risk", q, &out)
+	if err := a.c.get(ctx, "user-risk", q, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
 }
 
 // GetNetworkByIp returns the network announcement for an IP address.
@@ -76,7 +97,10 @@ func (a *IpGeolocationAPI) GetNetworkByIp(ctx context.Context, ip string, opts *
 	q.str("ip", ip)
 	q.language(opts)
 	var out NetworkByIPResponse
-	return &out, a.c.get(ctx, "network-by-ip", q, &out)
+	if err := a.c.get(ctx, "network-by-ip", q, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
 }
 
 // GetTimezoneByIp returns the timezone for an IP address.
@@ -87,7 +111,10 @@ func (a *IpGeolocationAPI) GetTimezoneByIp(ctx context.Context, ip string, opts 
 		q.i64("utcReference", opts.UtcReference)
 	}
 	var out TimeZone
-	return &out, a.c.get(ctx, "timezone-by-ip", q, &out)
+	if err := a.c.get(ctx, "timezone-by-ip", q, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
 }
 
 // GetTimezoneByIanaId returns the timezone for an IANA time zone id.
@@ -101,7 +128,10 @@ func (a *IpGeolocationAPI) GetTimezoneByIanaId(ctx context.Context, timeZoneID s
 		q.i64("utcReference", opts.UtcReference)
 	}
 	var out TimeZone
-	return &out, a.c.get(ctx, "timezone-info", q, &out)
+	if err := a.c.get(ctx, "timezone-info", q, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
 }
 
 // ParseUserAgent parses a raw user-agent string.
@@ -111,7 +141,10 @@ func (a *IpGeolocationAPI) ParseUserAgent(ctx context.Context, userAgentRaw stri
 	}
 	q := query{"userAgentRaw": userAgentRaw}
 	var out UserAgentResponse
-	return &out, a.c.get(ctx, "user-agent-info", q, &out)
+	if err := a.c.get(ctx, "user-agent-info", q, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
 }
 
 // GetAsnInfo returns the short ASN record.
@@ -123,5 +156,8 @@ func (a *IpGeolocationAPI) GetAsnInfo(ctx context.Context, asn string, opts *Lan
 	q.str("asn", asn)
 	q.language(opts)
 	var out AsnInfoResponse
-	return &out, a.c.get(ctx, "asn-info", q, &out)
+	if err := a.c.get(ctx, "asn-info", q, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
 }

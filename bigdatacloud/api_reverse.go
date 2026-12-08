@@ -13,7 +13,10 @@ func (a *ReverseGeocodingAPI) ReverseGeocode(ctx context.Context, latitude, long
 	}
 	q.language(opts)
 	var out ReverseGeocodeResponse
-	return &out, a.c.get(ctx, "reverse-geocode", q, &out)
+	if err := a.c.get(ctx, "reverse-geocode", q, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
 }
 
 // ReverseGeocodeWithTimezone converts coordinates to a locality and timezone.
@@ -24,7 +27,10 @@ func (a *ReverseGeocodingAPI) ReverseGeocodeWithTimezone(ctx context.Context, la
 	}
 	q.language(opts)
 	var out ReverseGeocodeWithTimezoneResponse
-	return &out, a.c.get(ctx, "reverse-geocode-with-timezone", q, &out)
+	if err := a.c.get(ctx, "reverse-geocode-with-timezone", q, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
 }
 
 // GetTimezoneByLocation returns the timezone at a coordinate.
@@ -37,7 +43,10 @@ func (a *ReverseGeocodingAPI) GetTimezoneByLocation(ctx context.Context, latitud
 		q.i64("utcReference", opts.UtcReference)
 	}
 	var out TimeZone
-	return &out, a.c.get(ctx, "timezone-by-location", q, &out)
+	if err := a.c.get(ctx, "timezone-by-location", q, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
 }
 
 func coordQuery(latitude, longitude float64) (query, error) {

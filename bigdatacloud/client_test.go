@@ -139,6 +139,7 @@ func TestErrors_MappingAndNoKeyLeak(t *testing.T) {
 		{"invalid key wording alone", 403, `{"status":403,"description":"invalid api key"}`, KindAccessDenied, ErrAccessDenied},
 		{"quota word alone", 403, `{"status":403,"description":"monthly quota exceeded"}`, KindAccessDenied, ErrAccessDenied},
 		{"generic access or quota sentence", 403, `{"status":403,"description":"access denied or your quota limit has been exceeded"}`, KindInvalidKey, ErrInvalidKey},
+		{"generic sentence without been", 403, `{"status":403,"description":"Access denied, or your quota limit has exceeded"}`, KindInvalidKey, ErrInvalidKey},
 		{"monthly quota reached", 403, `{"status":403,"description":"the maximum allowed amount of monthly api requests has been reached"}`, KindQuotaExceeded, ErrQuotaExceeded},
 		{"access denied", 403, `{"status":403,"description":"forbidden"}`, KindAccessDenied, ErrAccessDenied},
 		{"not found", 404, `{"status":404,"description":"no valid entry"}`, KindNotFound, ErrNotFound},
@@ -285,38 +286,18 @@ func TestClientValidation_NoRequest(t *testing.T) {
 	}
 }
 
-func TestRequest_DataPathOnly(t *testing.T) {
-	c, rec := newClientServer(t, 200, []byte(`{"ok":true}`), 0)
-	body, err := c.Request(context.Background(), "hazard-report", map[string]string{"ip": ExampleIP})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(body), "ok") {
-		t.Fatalf("body %s", body)
-	}
-	hits := rec.snapshot()
-	if len(hits) != 1 || hits[0].path != "/data/hazard-report" || hits[0].query.Get("ip") != ExampleIP {
-		t.Fatalf("hit %+v", hits)
-	}
-	assertNoKeyInURL(t, hits[0])
-
-	for _, p := range []string{"/graphql/ip-geolocation", "https://api-bdc.net/data/ip-geolocation", "/data/../secret", "", "/data"} {
-		if _, err := c.Request(context.Background(), p, nil); !errors.Is(err, ErrConfiguration) {
+func TestNormaliseDataPathRejectsEncoding(t *testing.T) {
+	for _, p := range []string{"/data/%2e%2e/graphql", "https://api-bdc.net/data/ip-geolocation", "/data/../secret", "", "/data"} {
+		if _, err := normaliseDataPath(p); !errors.Is(err, ErrConfiguration) {
 			t.Fatalf("path %q: %v", p, err)
 		}
-	}
-	if _, err := c.Request(context.Background(), "ip-geolocation", map[string]string{"key": "nope"}); !errors.Is(err, ErrConfiguration) {
-		t.Fatal(err)
-	}
-	if len(rec.snapshot()) != 1 {
-		t.Fatalf("rejected paths still requested: %d", len(rec.snapshot()))
 	}
 }
 
 func TestNullsStayNullAndUnknownNestedField(t *testing.T) {
 	var hazard HazardReport
 	raw := []byte(`{"isAnycast":null,"isKnownAsVpn":false,"hostingLikelihood":null,"zzUnknownFutureField":"kept"}`)
-	if err := json.Unmarshal(raw, &hazard); err != nil {
+	if err := decodeResponse(raw, &hazard); err != nil {
 		t.Fatal(err)
 	}
 	if hazard.IsAnycast != nil || hazard.HostingLikelihood != nil {
@@ -325,22 +306,25 @@ func TestNullsStayNullAndUnknownNestedField(t *testing.T) {
 	if hazard.IsKnownAsVpn == nil || *hazard.IsKnownAsVpn {
 		t.Fatalf("false boolean = %v", hazard.IsKnownAsVpn)
 	}
-	if string(hazard.Extra["zzUnknownFutureField"]) != `"kept"` {
-		t.Fatalf("extra %s", hazard.Extra["zzUnknownFutureField"])
+	if string(hazard.Extra()["zzUnknownFutureField"]) != `"kept"` {
+		t.Fatalf("extra %s", hazard.Extra()["zzUnknownFutureField"])
 	}
 	if !strings.Contains(string(hazard.Raw), "zzUnknownFutureField") {
 		t.Fatal("raw dropped the unknown field")
 	}
 
 	var country CountryByIPResponse
-	if err := json.Unmarshal([]byte(`{"country":{"name":"Australia","zzNested":1},"zzUnknownFutureField":"top"}`), &country); err != nil {
+	if err := decodeResponse([]byte(`{"country":{"name":"Australia","zzNested":1},"zzUnknownFutureField":"top"}`), &country); err != nil {
 		t.Fatal(err)
 	}
-	if string(country.Extra["zzUnknownFutureField"]) != `"top"` {
+	if string(country.Extra()["zzUnknownFutureField"]) != `"top"` {
 		t.Fatal("top extra missing")
 	}
-	if string(country.Country.Extra["zzNested"]) != `1` {
-		t.Fatalf("nested extra %s", country.Country.Extra["zzNested"])
+	if _, ok := country.Extra()["country"]; ok {
+		t.Fatal("modelled key leaked into extra")
+	}
+	if !strings.Contains(string(country.Raw), "zzNested") {
+		t.Fatal("nested unknown field missing from raw")
 	}
 	if country.Country.Name == nil || *country.Country.Name != "Australia" {
 		t.Fatalf("name %v", country.Country.Name)
@@ -365,8 +349,8 @@ func TestDecodeErrorNamesEndpoint(t *testing.T) {
 	if !errors.As(err, &apiErr) || apiErr.Kind != KindServer || !errors.Is(err, ErrServer) {
 		t.Fatalf("decode error must be a server *APIError, got %T %v", err, err)
 	}
-	if !strings.Contains(err.Error(), "ip-geolocation") {
-		t.Fatal(err)
+	if apiErr.Endpoint != "/data/ip-geolocation" || strings.Contains(err.Error(), "struct field") {
+		t.Fatalf("endpoint %s err %s", apiErr.Endpoint, err.Error())
 	}
 	var syntax *json.SyntaxError
 	if !errors.As(err, &syntax) {

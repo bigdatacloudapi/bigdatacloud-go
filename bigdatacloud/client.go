@@ -1,134 +1,221 @@
-// Package bigdatacloud provides the official Go client for BigDataCloud APIs.
-//
-// Create a client once and reuse it — it is safe for concurrent use.
-//
-//	client, err := bigdatacloud.NewClientFromEnvironment()
-//	if err != nil {
-//	    log.Fatal(err)
-//	}
-//	defer client.Close()
-//
-//	geo, err := client.IPGeolocation.Get(ctx, "1.1.1.1", "en")
 package bigdatacloud
 
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"io"
+	"math/rand"
 	"net/http"
 	"net/url"
 	"os"
-	"runtime"
-	"strconv"
+	"path"
 	"strings"
 	"time"
 )
 
-const (
-	defaultBaseURL = "https://api-bdc.net/data/"
-	defaultTimeout = 30 * time.Second
+const defaultTimeout = 30 * time.Second
 
-	// Version is the SDK version. Bump alongside the git tag when releasing.
-	Version = "0.1.1"
-)
-
-// userAgent identifies official SDK traffic to BigDataCloud,
-// e.g. "bigdatacloud-go/0.1.1 (go1.21.0)".
-var userAgent = fmt.Sprintf("bigdatacloud-go/%s (%s)", Version, runtime.Version())
-
-// APIError is returned when BigDataCloud responds with a non-2xx status.
-type APIError struct {
-	StatusCode int
-	Endpoint   string
-	Body       string
-
-	// Description is the API's own "description" field, when present.
-	// BigDataCloud REST errors are shaped {"status":403,"description":"..."} —
-	// e.g. "access denied or your quota limit has been exceeded".
-	Description string
-}
-
-func (e *APIError) Error() string {
-	if e.Description != "" {
-		return fmt.Sprintf("bigdatacloud: API error %d on '%s': %s",
-			e.StatusCode, e.Endpoint, e.Description)
-	}
-	return fmt.Sprintf("bigdatacloud: API error %d on '%s'", e.StatusCode, e.Endpoint)
-}
-
-// describeError extracts the API's "description" field from an error payload.
-// Returns an empty string when the body is absent or not the expected shape.
-func describeError(body []byte) string {
-	if len(body) == 0 {
-		return ""
-	}
-	var payload struct {
-		Description string `json:"description"`
-	}
-	if err := json.Unmarshal(body, &payload); err != nil {
-		return "" // Non-JSON error body — caller falls back to the generic message.
-	}
-	return payload.Description
-}
-
-// Client is the BigDataCloud API client.
-// Create with NewClient or NewClientFromEnvironment.
-// Safe for concurrent use by multiple goroutines.
+// Client is the BigDataCloud API client. Create it with NewClient or
+// NewClientFromEnvironment and reuse it. It is safe for concurrent use.
 type Client struct {
-	apiKey  string
-	baseURL string
-	http    *http.Client
+	apiKey     string
+	baseURL    string
+	http       *http.Client
+	maxRetries int
+	retryBase  time.Duration
 
-	// IPGeolocation provides the IP Geolocation package endpoints.
-	IPGeolocation *IPGeolocationAPI
-	// ReverseGeocoding provides the Reverse Geocoding package endpoints.
-	ReverseGeocoding *ReverseGeocodingAPI
-	// Verification provides the Phone & Email Verification package endpoints.
-	Verification *VerificationAPI
-	// NetworkEngineering provides the Network Engineering package endpoints.
+	// IpGeolocation is the IP geolocation group.
+	IpGeolocation *IpGeolocationAPI
+	// IPGeolocation is a compatibility alias for IpGeolocation.
+	//
+	// Deprecated: use IpGeolocation.
+	IPGeolocation *IpGeolocationAPI
+	// NetworkEngineering is the network engineering group.
 	NetworkEngineering *NetworkEngineeringAPI
+	// Verification is the phone and email verification group.
+	Verification *VerificationAPI
+	// ReverseGeocoding is the reverse geocoding group.
+	ReverseGeocoding *ReverseGeocodingAPI
 }
 
-// NewClient creates a Client with the given API key and default settings.
-func NewClient(apiKey string) (*Client, error) {
-	if strings.TrimSpace(apiKey) == "" {
-		return nil, fmt.Errorf("bigdatacloud: API key must not be empty")
+type clientOptions struct {
+	baseURL    string
+	timeout    time.Duration
+	maxRetries int
+	retryBase  time.Duration
+	httpClient *http.Client
+}
+
+// Option configures a Client.
+type Option func(*clientOptions)
+
+// WithBaseURL sets the API origin. The default is https://api-bdc.net.
+func WithBaseURL(baseURL string) Option {
+	return func(o *clientOptions) { o.baseURL = strings.TrimRight(strings.TrimSpace(baseURL), "/") }
+}
+
+// WithTimeout sets the HTTP client timeout. The default is 30 seconds.
+// Ignored when WithHTTPClient supplies the transport.
+func WithTimeout(timeout time.Duration) Option {
+	return func(o *clientOptions) { o.timeout = timeout }
+}
+
+// WithMaxRetries sets how many extra attempts follow a network error or
+// HTTP 500, 502, 503, or 504. The default is 2. Zero disables retries.
+func WithMaxRetries(n int) Option {
+	return func(o *clientOptions) { o.maxRetries = n }
+}
+
+// WithHTTPClient uses the supplied client for requests. The caller owns its
+// timeout and redirect policy. The API key is still set on each request.
+func WithHTTPClient(h *http.Client) Option {
+	return func(o *clientOptions) { o.httpClient = h }
+}
+
+// NewClient builds a client for apiKey. An empty key fails before any request.
+func NewClient(apiKey string, opts ...Option) (*Client, error) {
+	apiKey = strings.TrimSpace(apiKey)
+	if apiKey == "" {
+		return nil, configErr("api key must not be empty")
+	}
+	cfg := clientOptions{
+		baseURL:    defaultBaseURL,
+		timeout:    defaultTimeout,
+		maxRetries: defaultMaxRetries,
+		retryBase:  200 * time.Millisecond,
+	}
+	for _, opt := range opts {
+		if opt != nil {
+			opt(&cfg)
+		}
+	}
+	if cfg.baseURL == "" {
+		return nil, configErr("base URL must not be empty")
+	}
+	if cfg.maxRetries < 0 {
+		return nil, configErr("maxRetries must be zero or greater")
+	}
+	if cfg.timeout < 0 {
+		return nil, configErr("timeout must be zero or greater")
+	}
+	httpClient := cfg.httpClient
+	if httpClient == nil {
+		httpClient = &http.Client{Timeout: cfg.timeout, CheckRedirect: dropKeyOnCrossHostRedirect}
 	}
 	c := &Client{
-		apiKey:  apiKey,
-		baseURL: defaultBaseURL,
-		http:    &http.Client{Timeout: defaultTimeout},
+		apiKey:     apiKey,
+		baseURL:    cfg.baseURL,
+		http:       httpClient,
+		maxRetries: cfg.maxRetries,
+		retryBase:  cfg.retryBase,
 	}
-	c.IPGeolocation = &IPGeolocationAPI{c: c}
-	c.ReverseGeocoding = &ReverseGeocodingAPI{c: c}
-	c.Verification = &VerificationAPI{c: c}
+	ip := &IpGeolocationAPI{c: c}
+	c.IpGeolocation = ip
+	c.IPGeolocation = ip
 	c.NetworkEngineering = &NetworkEngineeringAPI{c: c}
+	c.Verification = &VerificationAPI{c: c}
+	c.ReverseGeocoding = &ReverseGeocodingAPI{c: c}
 	return c, nil
 }
 
-// NewClientFromEnvironment creates a Client reading the API key from
-// the BIGDATACLOUD_API_KEY environment variable.
-func NewClientFromEnvironment() (*Client, error) {
-	key := os.Getenv("BIGDATACLOUD_API_KEY")
+// NewClientFromEnvironment reads BIGDATACLOUD_API_KEY and returns a client.
+func NewClientFromEnvironment(opts ...Option) (*Client, error) {
+	key := strings.TrimSpace(os.Getenv("BIGDATACLOUD_API_KEY"))
 	if key == "" {
-		return nil, fmt.Errorf(
-			"bigdatacloud: BIGDATACLOUD_API_KEY environment variable is not set",
-		)
+		return nil, configErr("BIGDATACLOUD_API_KEY environment variable is not set")
 	}
-	return NewClient(key)
+	return NewClient(key, opts...)
 }
 
-// Close is a no-op provided for API symmetry; the underlying http.Client
-// manages its own connection pool and does not require explicit closing.
+// Close is a no-op. The net/http client reuses its own connection pool.
+// It remains so existing defer client.Close() calls keep compiling.
 func (c *Client) Close() {}
 
-// get executes a GET request against endpoint with the given params,
-// appends the API key, and deserialises the response into dest.
-func (c *Client) get(ctx context.Context, endpoint string, params map[string]string, dest interface{}) error {
-	u, err := url.Parse(c.baseURL + endpoint)
+// Request performs a GET for a path under /data/ and returns the raw JSON.
+// Optional params are sent as given. The API key is attached as a header.
+// Paths outside /data/ are rejected before any request.
+func (c *Client) Request(ctx context.Context, endpointPath string, params map[string]string) (json.RawMessage, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	for k := range params {
+		if strings.EqualFold(k, "key") {
+			return nil, configErr("the api key is sent in the x-bdc-key header and cannot be passed as a parameter")
+		}
+	}
+	p, err := normaliseDataPath(endpointPath)
+	if err != nil {
+		return nil, err
+	}
+	attempts := c.maxRetries + 1
+	var last *APIError
+	for i := 0; i < attempts; i++ {
+		if i > 0 {
+			if err := c.pause(ctx, p, i); err != nil {
+				return nil, err
+			}
+		}
+		body, status, reqErr := c.once(ctx, p, params)
+		if reqErr != nil {
+			if ctx.Err() != nil {
+				return nil, c.networkErr(p, ctx.Err())
+			}
+			last = c.networkErr(p, reqErr)
+			continue
+		}
+		if status >= 200 && status < 300 {
+			return json.RawMessage(body), nil
+		}
+		apiErr := c.httpErr(status, p, body)
+		if retryableStatus(status) && i < attempts-1 {
+			last = apiErr
+			continue
+		}
+		return nil, apiErr
+	}
+	if last == nil {
+		last = c.networkErr(p, errString("request failed"))
+	}
+	return nil, last
+}
+
+func (c *Client) get(ctx context.Context, endpointPath string, params query, dest any) error {
+	var raw map[string]string
+	if params != nil {
+		raw = map[string]string(params)
+	}
+	body, err := c.Request(ctx, endpointPath, raw)
 	if err != nil {
 		return err
+	}
+	if dest == nil {
+		return nil
+	}
+	if err := json.Unmarshal(body, dest); err != nil {
+		return &decodeError{endpoint: endpointPath, err: err}
+	}
+	return nil
+}
+
+type decodeError struct {
+	endpoint string
+	err      error
+}
+
+func (e *decodeError) Error() string {
+	return "bigdatacloud: could not decode the response from " + e.endpoint + ": " + e.err.Error()
+}
+
+func (e *decodeError) Unwrap() error { return e.err }
+
+type errString string
+
+func (e errString) Error() string { return string(e) }
+
+func (c *Client) once(ctx context.Context, endpointPath string, params map[string]string) ([]byte, int, error) {
+	u, err := url.Parse(c.baseURL + endpointPath)
+	if err != nil {
+		return nil, 0, err
 	}
 	q := u.Query()
 	for k, v := range params {
@@ -136,307 +223,103 @@ func (c *Client) get(ctx context.Context, endpoint string, params map[string]str
 			q.Set(k, v)
 		}
 	}
-	q.Set("key", c.apiKey)
 	u.RawQuery = q.Encode()
-
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
 	if err != nil {
-		return err
+		return nil, 0, err
 	}
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("User-Agent", userAgent)
-	// Go's transport adds Accept-Encoding: gzip and decompresses transparently
-	// when the header is not set explicitly, so we deliberately leave it alone.
-
+	req.Header.Set(apiKeyHeader, c.apiKey)
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return err
+		return nil, 0, err
 	}
 	defer resp.Body.Close()
-
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return err
+		return nil, resp.StatusCode, err
 	}
+	return body, resp.StatusCode, nil
+}
 
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return &APIError{
-			StatusCode:  resp.StatusCode,
-			Endpoint:    endpoint,
-			Body:        string(body),
-			Description: describeError(body),
-		}
+func (c *Client) pause(ctx context.Context, endpointPath string, attempt int) error {
+	base := c.retryBase
+	if base <= 0 {
+		base = time.Millisecond
 	}
+	d := base << (attempt - 1)
+	jitter := time.Duration(rand.Int63n(int64(d/2) + 1))
+	timer := time.NewTimer(d + jitter)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return c.networkErr(endpointPath, ctx.Err())
+	case <-timer.C:
+		return nil
+	}
+}
 
-	if err := json.Unmarshal(body, dest); err != nil {
-		return fmt.Errorf(
-			"bigdatacloud: could not decode the response from '%s': %w", endpoint, err)
+func (c *Client) httpErr(status int, endpoint string, body []byte) *APIError {
+	desc := c.redact(describeError(body))
+	return &APIError{
+		Kind:        classifyStatus(status, desc),
+		StatusCode:  status,
+		Endpoint:    endpoint,
+		Description: desc,
+		Body:        c.redact(string(body)),
+	}
+}
+
+func (c *Client) networkErr(endpoint string, err error) *APIError {
+	return networkErr(endpoint, err, c.redact)
+}
+
+func (c *Client) redact(s string) string {
+	if c == nil || c.apiKey == "" || s == "" || !strings.Contains(s, c.apiKey) {
+		return s
+	}
+	repl := "****"
+	if len(c.apiKey) > 4 {
+		repl = c.apiKey[:4] + "…"
+	}
+	return strings.ReplaceAll(s, c.apiKey, repl)
+}
+
+func dropKeyOnCrossHostRedirect(req *http.Request, via []*http.Request) error {
+	if len(via) >= 10 {
+		return errString("bigdatacloud: stopped after 10 redirects")
+	}
+	if len(via) > 0 && !sameHost(req.URL, via[0].URL) {
+		req.Header.Del(apiKeyHeader)
 	}
 	return nil
 }
 
-// ── IP Geolocation ────────────────────────────────────────────────────────────
-
-// IPGeolocationAPI provides the IP Geolocation package endpoints.
-type IPGeolocationAPI struct{ c *Client }
-
-// Get returns geolocation data for the given IP address.
-// Pass an empty ip to use the caller's IP.
-func (a *IPGeolocationAPI) Get(ctx context.Context, ip, localityLanguage string) (*IpGeolocationResponse, error) {
-	p := map[string]string{"localityLanguage": lang(localityLanguage)}
-	if ip != "" { p["ip"] = ip }
-	var r IpGeolocationResponse
-	return &r, a.c.get(ctx, "ip-geolocation", p, &r)
-}
-
-// GetWithConfidenceArea returns geolocation including the confidence area polygon(s).
-func (a *IPGeolocationAPI) GetWithConfidenceArea(ctx context.Context, ip, localityLanguage string) (*IpGeolocationWithConfidenceAreaResponse, error) {
-	p := map[string]string{"localityLanguage": lang(localityLanguage)}
-	if ip != "" { p["ip"] = ip }
-	var r IpGeolocationWithConfidenceAreaResponse
-	return &r, a.c.get(ctx, "ip-geolocation-with-confidence", p, &r)
-}
-
-// GetFull returns full geolocation including confidence area and hazard report.
-func (a *IPGeolocationAPI) GetFull(ctx context.Context, ip, localityLanguage string) (*IpGeolocationFullResponse, error) {
-	p := map[string]string{"localityLanguage": lang(localityLanguage)}
-	if ip != "" { p["ip"] = ip }
-	var r IpGeolocationFullResponse
-	return &r, a.c.get(ctx, "ip-geolocation-full", p, &r)
-}
-
-// GetCountryByIP returns country information for the given IP address.
-func (a *IPGeolocationAPI) GetCountryByIP(ctx context.Context, ip, localityLanguage string) (*CountryByIPResponse, error) {
-	p := map[string]string{"localityLanguage": lang(localityLanguage)}
-	if ip != "" { p["ip"] = ip }
-	var r CountryByIPResponse
-	return &r, a.c.get(ctx, "country-by-ip", p, &r)
-}
-
-// GetCountryInfo returns detailed information about a country by ISO code.
-func (a *IPGeolocationAPI) GetCountryInfo(ctx context.Context, countryCode, localityLanguage string) (*CountryInfo, error) {
-	p := map[string]string{"code": countryCode, "localityLanguage": lang(localityLanguage)}
-	var r CountryInfo
-	return &r, a.c.get(ctx, "country-info", p, &r)
-}
-
-// GetAllCountries returns a list of all countries with full details.
-func (a *IPGeolocationAPI) GetAllCountries(ctx context.Context, localityLanguage string) ([]CountryInfo, error) {
-	p := map[string]string{"localityLanguage": lang(localityLanguage)}
-	var r []CountryInfo
-	return r, a.c.get(ctx, "countries", p, &r)
-}
-
-// GetHazardReport returns a detailed hazard and threat report for an IP.
-func (a *IPGeolocationAPI) GetHazardReport(ctx context.Context, ip string) (*HazardReport, error) {
-	p := map[string]string{}
-	if ip != "" { p["ip"] = ip }
-	var r HazardReport
-	return &r, a.c.get(ctx, "hazard-report", p, &r)
-}
-
-// GetUserRisk returns a risk assessment suitable for e-commerce and sign-up flows.
-func (a *IPGeolocationAPI) GetUserRisk(ctx context.Context, ip string) (*UserRisk, error) {
-	p := map[string]string{}
-	if ip != "" { p["ip"] = ip }
-	var r UserRisk
-	return &r, a.c.get(ctx, "user-risk", p, &r)
-}
-
-// GetASNInfo returns short ASN information (no peers/transit lists).
-func (a *IPGeolocationAPI) GetASNInfo(ctx context.Context, asn, localityLanguage string) (*AsnInfoResponse, error) {
-	p := map[string]string{"asn": asn, "localityLanguage": lang(localityLanguage)}
-	var r AsnInfoResponse
-	return &r, a.c.get(ctx, "asn-info", p, &r)
-}
-
-// GetNetworkByIP returns detailed network information for an IP address.
-func (a *IPGeolocationAPI) GetNetworkByIP(ctx context.Context, ip, localityLanguage string) (*NetworkByIPResponse, error) {
-	p := map[string]string{"ip": ip, "localityLanguage": lang(localityLanguage)}
-	var r NetworkByIPResponse
-	return &r, a.c.get(ctx, "network-by-ip", p, &r)
-}
-
-// GetTimezoneByIANAID returns timezone information for an IANA timezone ID.
-func (a *IPGeolocationAPI) GetTimezoneByIANAID(ctx context.Context, ianaTimeZoneID string) (*TimezoneResponse, error) {
-	p := map[string]string{"timeZoneId": ianaTimeZoneID}
-	var r TimezoneResponse
-	return &r, a.c.get(ctx, "timezone-info", p, &r)
-}
-
-// GetTimezoneByIP returns timezone information for an IP address.
-func (a *IPGeolocationAPI) GetTimezoneByIP(ctx context.Context, ip string) (*TimezoneResponse, error) {
-	p := map[string]string{}
-	if ip != "" { p["ip"] = ip }
-	var r TimezoneResponse
-	return &r, a.c.get(ctx, "timezone-by-ip", p, &r)
-}
-
-// ParseUserAgent parses a User-Agent string into device, OS, and browser info.
-func (a *IPGeolocationAPI) ParseUserAgent(ctx context.Context, userAgentString string) (*UserAgentResponse, error) {
-	if userAgentString == "" {
-		return nil, fmt.Errorf("bigdatacloud: userAgentString must not be empty")
+func sameHost(a, b *url.URL) bool {
+	if a == nil || b == nil {
+		return false
 	}
-	p := map[string]string{"userAgentRaw": userAgentString}
-	var r UserAgentResponse
-	return &r, a.c.get(ctx, "user-agent-info", p, &r)
+	return strings.EqualFold(a.Host, b.Host)
 }
 
-// ── Reverse Geocoding ─────────────────────────────────────────────────────────
-
-// ReverseGeocodingAPI provides the Reverse Geocoding package endpoints.
-type ReverseGeocodingAPI struct{ c *Client }
-
-// ReverseGeocode converts GPS coordinates to city, locality, subdivision, and country.
-func (a *ReverseGeocodingAPI) ReverseGeocode(ctx context.Context, latitude, longitude float64, localityLanguage string) (*ReverseGeocodeResponse, error) {
-	p := map[string]string{
-		"latitude":         strconv.FormatFloat(latitude, 'f', -1, 64),
-		"longitude":        strconv.FormatFloat(longitude, 'f', -1, 64),
-		"localityLanguage": lang(localityLanguage),
+func normaliseDataPath(endpointPath string) (string, error) {
+	endpointPath = strings.TrimSpace(endpointPath)
+	if endpointPath == "" {
+		return "", configErr("path must not be empty")
 	}
-	var r ReverseGeocodeResponse
-	return &r, a.c.get(ctx, "reverse-geocode", p, &r)
-}
-
-// ReverseGeocodeWithTimezone converts GPS coordinates to locality and timezone.
-func (a *ReverseGeocodingAPI) ReverseGeocodeWithTimezone(ctx context.Context, latitude, longitude float64, localityLanguage string) (*ReverseGeocodeWithTimezoneResponse, error) {
-	p := map[string]string{
-		"latitude":         strconv.FormatFloat(latitude, 'f', -1, 64),
-		"longitude":        strconv.FormatFloat(longitude, 'f', -1, 64),
-		"localityLanguage": lang(localityLanguage),
+	if strings.Contains(endpointPath, "://") || strings.ContainsAny(endpointPath, "?#\\") {
+		return "", configErr("path must be under /data/")
 	}
-	var r ReverseGeocodeWithTimezoneResponse
-	return &r, a.c.get(ctx, "reverse-geocode-with-timezone", p, &r)
-}
-
-// GetTimezoneByLocation returns timezone information for GPS coordinates.
-func (a *ReverseGeocodingAPI) GetTimezoneByLocation(ctx context.Context, latitude, longitude float64) (*TimezoneResponse, error) {
-	p := map[string]string{
-		"latitude":  strconv.FormatFloat(latitude, 'f', -1, 64),
-		"longitude": strconv.FormatFloat(longitude, 'f', -1, 64),
+	if !strings.HasPrefix(endpointPath, "/") {
+		endpointPath = "/data/" + strings.TrimPrefix(endpointPath, "/")
 	}
-	var r TimezoneResponse
-	return &r, a.c.get(ctx, "timezone-by-location", p, &r)
-}
-
-// ── Verification ─────────────────────────────────────────────────────────────
-
-// VerificationAPI provides the Phone & Email Verification package endpoints.
-type VerificationAPI struct{ c *Client }
-
-// ValidatePhone validates a phone number. countryCode (e.g. "AU") is required.
-// If you know the caller's IP but not their country, use ValidatePhoneByIP instead.
-func (a *VerificationAPI) ValidatePhone(ctx context.Context, phoneNumber, countryCode string) (*PhoneValidationResponse, error) {
-	if phoneNumber == "" {
-		return nil, fmt.Errorf("bigdatacloud: phoneNumber must not be empty")
+	cleaned := path.Clean(endpointPath)
+	if cleaned != "/data" && !strings.HasPrefix(cleaned, "/data/") {
+		return "", configErr("path must be under /data/")
 	}
-	if countryCode == "" {
-		return nil, fmt.Errorf(
-			"bigdatacloud: countryCode is required for ValidatePhone (e.g. \"AU\"). " +
-				"If you know the caller's IP, use ValidatePhoneByIP instead",
-		)
+	if cleaned == "/data" {
+		return "", configErr("path must name an endpoint under /data/")
 	}
-	p := map[string]string{"number": phoneNumber, "countryCode": countryCode}
-	var r PhoneValidationResponse
-	return &r, a.c.get(ctx, "phone-number-validate", p, &r)
-}
-
-// ValidatePhoneByIP validates a phone number using ip for country detection.
-// ip must be the end user's IP address — never the server's.
-func (a *VerificationAPI) ValidatePhoneByIP(ctx context.Context, phoneNumber, ip string) (*PhoneValidationByIPResponse, error) {
-	if phoneNumber == "" {
-		return nil, fmt.Errorf("bigdatacloud: phoneNumber must not be empty")
-	}
-	if ip == "" {
-		return nil, fmt.Errorf(
-			"bigdatacloud: ip is required for ValidatePhoneByIP — pass the end user's IP. " +
-				"If you know the country, use ValidatePhone with countryCode instead",
-		)
-	}
-	p := map[string]string{"number": phoneNumber, "ip": ip}
-	var r PhoneValidationByIPResponse
-	return &r, a.c.get(ctx, "phone-number-validate-by-ip", p, &r)
-}
-
-// VerifyEmail verifies an email address — checks syntax, mail server, and disposable status.
-func (a *VerificationAPI) VerifyEmail(ctx context.Context, emailAddress string) (*EmailVerificationResponse, error) {
-	if emailAddress == "" {
-		return nil, fmt.Errorf("bigdatacloud: emailAddress must not be empty")
-	}
-	p := map[string]string{"emailAddress": emailAddress}
-	var r EmailVerificationResponse
-	return &r, a.c.get(ctx, "email-verify", p, &r)
-}
-
-// ── Network Engineering ───────────────────────────────────────────────────────
-
-// NetworkEngineeringAPI provides the Network Engineering package endpoints.
-type NetworkEngineeringAPI struct{ c *Client }
-
-// GetASNInfoFull returns extended ASN info including peers, transit, and service area.
-func (a *NetworkEngineeringAPI) GetASNInfoFull(ctx context.Context, asn, localityLanguage string) (*AsnInfoFullResponse, error) {
-	p := map[string]string{"asn": asn, "localityLanguage": lang(localityLanguage)}
-	var r AsnInfoFullResponse
-	return &r, a.c.get(ctx, "asn-info-full", p, &r)
-}
-
-// GetReceivingFrom returns upstream providers (ASNs this ASN receives traffic from).
-func (a *NetworkEngineeringAPI) GetReceivingFrom(ctx context.Context, asn string, batchSize, offset int, localityLanguage string) (*AsnPeersResponse, error) {
-	p := map[string]string{
-		"asn": asn, "batchSize": strconv.Itoa(batchSize),
-		"offset": strconv.Itoa(offset), "localityLanguage": lang(localityLanguage),
-	}
-	var r AsnPeersResponse
-	return &r, a.c.get(ctx, "asn-info-receiving-from", p, &r)
-}
-
-// GetTransitTo returns downstream peers (ASNs this ASN provides transit to).
-func (a *NetworkEngineeringAPI) GetTransitTo(ctx context.Context, asn string, batchSize, offset int, localityLanguage string) (*AsnTransitResponse, error) {
-	p := map[string]string{
-		"asn": asn, "batchSize": strconv.Itoa(batchSize),
-		"offset": strconv.Itoa(offset), "localityLanguage": lang(localityLanguage),
-	}
-	var r AsnTransitResponse
-	return &r, a.c.get(ctx, "asn-info-transit-to", p, &r)
-}
-
-// GetBGPPrefixes returns paginated active BGP prefixes for an ASN.
-// Set ipv4 to true for IPv4 prefixes, false for IPv6.
-func (a *NetworkEngineeringAPI) GetBGPPrefixes(ctx context.Context, asn string, ipv4 bool, batchSize, offset int) (*PrefixesListResponse, error) {
-	isv4 := "false"
-	if ipv4 { isv4 = "true" }
-	p := map[string]string{
-		"asn": asn, "isv4": isv4,
-		"batchSize": strconv.Itoa(batchSize), "offset": strconv.Itoa(offset),
-	}
-	var r PrefixesListResponse
-	return &r, a.c.get(ctx, "prefixes-list", p, &r)
-}
-
-// GetNetworksByCIDR returns all networks announced on BGP within a CIDR range.
-func (a *NetworkEngineeringAPI) GetNetworksByCIDR(ctx context.Context, cidr, localityLanguage string) (*NetworkByCIDRResponse, error) {
-	p := map[string]string{"cidr": cidr, "localityLanguage": lang(localityLanguage)}
-	var r NetworkByCIDRResponse
-	return &r, a.c.get(ctx, "network-by-cidr", p, &r)
-}
-
-// GetASNRankList returns a paginated ranked list of ASNs by IPv4 address space.
-func (a *NetworkEngineeringAPI) GetASNRankList(ctx context.Context, batchSize, offset int) (*AsnRankListResponse, error) {
-	p := map[string]string{"batchSize": strconv.Itoa(batchSize), "offset": strconv.Itoa(offset)}
-	var r AsnRankListResponse
-	return &r, a.c.get(ctx, "asn-rank-list", p, &r)
-}
-
-// GetTorExitNodes returns a paginated list of active Tor exit nodes.
-func (a *NetworkEngineeringAPI) GetTorExitNodes(ctx context.Context, batchSize, offset int) (*TorExitNodesResponse, error) {
-	p := map[string]string{"batchSize": strconv.Itoa(batchSize), "offset": strconv.Itoa(offset)}
-	var r TorExitNodesResponse
-	return &r, a.c.get(ctx, "tor-exit-nodes-list", p, &r)
-}
-
-// ── helpers ───────────────────────────────────────────────────────────────────
-
-func lang(l string) string {
-	if l == "" { return "en" }
-	return l
+	return cleaned, nil
 }

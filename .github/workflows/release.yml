@@ -17,20 +17,21 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version: "1.26"
       - run: go test ./...
       - run: go vet ./...
+      - run: python3 scripts/sdk_coverage_check.py --manifest endpoints.json --src bigdatacloud --docs README.md --docs samples --docs testdata
 
   publish:
     needs: test
     runs-on: ubuntu-latest
     environment: release
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
         with:
           go-version: "1.26"
       - name: Confirm the module builds

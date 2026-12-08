@@ -24,7 +24,7 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	fmt.Printf("valid %s  e164 %s  type %s  country %s\n", yn(phone.IsValid), phone.E164Format, phone.LineType, phone.Country.Name)
+	fmt.Printf("valid %s  e164 %s  type %s  country %s\n", yn(phone.IsValid), s(phone.E164Format), s(phone.LineType), s(phone.Country.Name))
 
 	fmt.Println("\n=== Phone validation by IP ===")
 	byIP, err := client.Verification.ValidatePhoneByIp(ctx, bdc.ExamplePhone, &bdc.PhoneByIPOptions{
@@ -33,14 +33,21 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	fmt.Printf("valid %s  e164 %s  country %s\n", yn(byIP.IsValid), byIP.E164Format, byIP.Country.Name)
+	fmt.Printf("valid %s  e164 %s  country %s\n", yn(byIP.IsValid), s(byIP.E164Format), s(byIP.Country.Name))
 
 	fmt.Println("\n=== Email verification ===")
 	email, err := client.Verification.VerifyEmail(ctx, bdc.ExampleEmail)
 	if err != nil {
 		log.Fatal(err)
 	}
-	fmt.Printf("%s valid %s disposable %s\n", email.InputData, yn(email.IsValid), yn(email.IsDisposable))
+	fmt.Printf("%s valid %s disposable %s\n", s(email.InputData), yn(email.IsValid), yn(email.IsDisposable))
+}
+
+func s(v *string) string {
+	if v == nil {
+		return ""
+	}
+	return *v
 }
 
 func yn(v *bool) string {

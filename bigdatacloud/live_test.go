@@ -25,8 +25,8 @@ func TestLive_IPGeolocation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if geo.IP == "" || geo.Country.Name == "" {
-		t.Fatalf("unexpected geolocation payload ip=%q country=%q", geo.IP, geo.Country.Name)
+	if geo.IP == nil || *geo.IP == "" || geo.Country.Name == nil || *geo.Country.Name == "" {
+		t.Fatalf("unexpected geolocation payload ip=%v country=%v", geo.IP, geo.Country.Name)
 	}
 }
 
@@ -51,7 +51,7 @@ func TestLive_ReverseGeocode(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if place.CountryCode == "" && place.City == "" {
+	if (place.CountryCode == nil || *place.CountryCode == "") && (place.City == nil || *place.City == "") {
 		t.Fatal("reverse geocode returned an empty place")
 	}
 }
@@ -62,7 +62,7 @@ func TestLive_AsnInfo(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if asn.ASN == "" {
+	if asn.ASN == nil || *asn.ASN == "" {
 		t.Fatal("empty asn")
 	}
 }
@@ -73,7 +73,7 @@ func TestLive_CountryInfo(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if country.IsoAlpha2 == "" {
+	if country.IsoAlpha2 == nil || *country.IsoAlpha2 == "" {
 		t.Fatal("empty country code")
 	}
 }

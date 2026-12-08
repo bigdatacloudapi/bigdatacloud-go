@@ -5,11 +5,6 @@ import "context"
 // IpGeolocationAPI is the IP geolocation group.
 type IpGeolocationAPI struct{ c *Client }
 
-// IPGeolocationAPI is a compatibility name for IpGeolocationAPI.
-//
-// Deprecated: use IpGeolocationAPI.
-type IPGeolocationAPI = IpGeolocationAPI
-
 // Get returns geolocation for ip. An empty ip is omitted and the server uses
 // the caller address. Nil opts omits localityLanguage.
 func (a *IpGeolocationAPI) Get(ctx context.Context, ip string, opts *LanguageOptions) (*IpGeolocationResponse, error) {

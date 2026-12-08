@@ -3,6 +3,7 @@ package bigdatacloud
 import (
 	"context"
 	"encoding/json"
+	"math/big"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -467,6 +468,17 @@ func matchJSON(t *testing.T, path string, js any, v reflect.Value) {
 			t.Fatalf("%s: bool %#v into %s", path, j, v.Kind())
 		}
 	case float64:
+		if v.Type() == reflect.TypeOf(BigCount{}) {
+			if j != float64(int64(j)) {
+				t.Fatalf("%s: json number %v is not an exact integer in the generic decoder", path, j)
+			}
+			want := new(big.Int).SetInt64(int64(j))
+			got := big.Int(v.Interface().(BigCount))
+			if got.Cmp(want) != 0 {
+				t.Fatalf("%s: %s != %s", path, got.String(), want.String())
+			}
+			return
+		}
 		switch v.Kind() {
 		case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64:
 			if v.Int() != int64(j) {

@@ -102,7 +102,7 @@ func configErr(msg string) error {
 func networkErr(endpoint string, err error, redact func(string) string) *APIError {
 	desc := ""
 	if err != nil {
-		desc = err.Error()
+		desc = stripQuery(err.Error())
 		if redact != nil {
 			desc = redact(desc)
 		}
@@ -110,33 +110,34 @@ func networkErr(endpoint string, err error, redact func(string) string) *APIErro
 	return &APIError{Kind: KindNetwork, Endpoint: endpoint, Description: desc, cause: err}
 }
 
-// Quota is tested first. The documented 403 sentence mentions both access and
-// quota, and the quota wording is what distinguishes a limit from a bad key.
-var (
-	quotaPattern = regexp.MustCompile(`quota|limit|exceed`)
-	keyPattern   = regexp.MustCompile(`key|unauthori|access denied`)
-)
+// stripQuery removes the query string from any URL in an error. The query can
+// carry the caller's IP address or email address.
+var requestQuery = regexp.MustCompile(`\?[^"'\s]*`)
+
+func stripQuery(s string) string {
+	return requestQuery.ReplaceAllString(s, "")
+}
+
+const genericKeyDenied = "access denied or your quota limit has been exceeded"
 
 func classifyStatus(status int, description string) ErrorKind {
 	switch status {
-	case 401:
-		// Reverse geocoding documents 401. It is not a separate kind; treat it
-		// as an authentication failure.
-		return KindInvalidKey
 	case 403:
-		d := strings.ToLower(description)
+		d := normaliseDescription(description)
 		switch {
-		case quotaPattern.MatchString(d):
+		case strings.Contains(d, "monthly") && strings.Contains(d, "reached"):
 			return KindQuotaExceeded
-		case keyPattern.MatchString(d):
+		case strings.Contains(d, genericKeyDenied):
 			return KindInvalidKey
 		default:
 			return KindAccessDenied
 		}
 	case 404:
 		return KindNotFound
-	case 400, 405, 406:
-		// 406 is documented for invalid paging or sort input.
+	case 400, 401, 405, 406:
+		// The API does not send HTTP 401. 401, 405, and 406 appear in the
+		// body's status field of an HTTP 400. A real HTTP 401 is still an
+		// invalid request, not a bad key.
 		return KindInvalidRequest
 	default:
 		if status >= 400 && status < 500 {
@@ -144,6 +145,12 @@ func classifyStatus(status int, description string) ErrorKind {
 		}
 		return KindServer
 	}
+}
+
+func normaliseDescription(s string) string {
+	s = strings.ToLower(s)
+	s = strings.ReplaceAll(s, ",", " ")
+	return strings.Join(strings.Fields(s), " ")
 }
 
 func retryableStatus(status int) bool {

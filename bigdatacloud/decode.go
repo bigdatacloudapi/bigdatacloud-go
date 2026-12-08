@@ -6,6 +6,10 @@ import (
 	"strings"
 )
 
+// rawAndExtra keeps the original object and any key the typed model does not
+// declare. The typed decode already happened. This second decode only indexes
+// raw values by key so unknown fields can be kept. Folding both into one pass
+// would reimplement encoding/json for embedded structs and BigCount.
 func rawAndExtra(data []byte, sample any) (json.RawMessage, map[string]json.RawMessage) {
 	raw := append(json.RawMessage(nil), data...)
 	extra := map[string]json.RawMessage{}

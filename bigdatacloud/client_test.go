@@ -122,9 +122,6 @@ func TestNewClient_GroupsAndUserAgent(t *testing.T) {
 	if c.IpGeolocation == nil || c.NetworkEngineering == nil || c.Verification == nil || c.ReverseGeocoding == nil {
 		t.Fatal("groups must be set")
 	}
-	if c.IPGeolocation != c.IpGeolocation {
-		t.Fatal("compatibility field must point at the same group")
-	}
 	if !strings.Contains(userAgent, Version) {
 		t.Fatalf("user agent %q", userAgent)
 	}
@@ -139,15 +136,16 @@ func TestErrors_MappingAndNoKeyLeak(t *testing.T) {
 		kind     ErrorKind
 		sentinel error
 	}{
-		{"invalid key", 403, `{"status":403,"description":"invalid api key"}`, KindInvalidKey, ErrInvalidKey},
-		{"quota", 403, `{"status":403,"description":"monthly quota exceeded"}`, KindQuotaExceeded, ErrQuotaExceeded},
-		{"combined sentence prefers quota", 403, `{"status":403,"description":"access denied or your quota limit has been exceeded"}`, KindQuotaExceeded, ErrQuotaExceeded},
+		{"invalid key wording alone", 403, `{"status":403,"description":"invalid api key"}`, KindAccessDenied, ErrAccessDenied},
+		{"quota word alone", 403, `{"status":403,"description":"monthly quota exceeded"}`, KindAccessDenied, ErrAccessDenied},
+		{"generic access or quota sentence", 403, `{"status":403,"description":"access denied or your quota limit has been exceeded"}`, KindInvalidKey, ErrInvalidKey},
+		{"monthly quota reached", 403, `{"status":403,"description":"the maximum allowed amount of monthly api requests has been reached"}`, KindQuotaExceeded, ErrQuotaExceeded},
 		{"access denied", 403, `{"status":403,"description":"forbidden"}`, KindAccessDenied, ErrAccessDenied},
 		{"not found", 404, `{"status":404,"description":"no valid entry"}`, KindNotFound, ErrNotFound},
 		{"bad request", 400, `{"status":400,"description":"bad request"}`, KindInvalidRequest, ErrInvalidRequest},
 		{"bad ip", 405, `{"status":405,"description":"The requested IP address is not valid"}`, KindInvalidRequest, ErrInvalidRequest},
 		{"not acceptable", 406, `{"status":406,"description":"sort is not acceptable"}`, KindInvalidRequest, ErrInvalidRequest},
-		{"unauthorised", 401, `{"status":401,"description":"unauthorised"}`, KindInvalidKey, ErrInvalidKey},
+		{"http 401", 401, `{"status":401,"description":"unauthorised"}`, KindInvalidRequest, ErrInvalidRequest},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -197,8 +195,8 @@ func TestRetry_ServerThenSuccess(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.IP != "ok" || n != 3 {
-		t.Fatalf("ip %q attempts %d", got.IP, n)
+	if got.IP == nil || *got.IP != "ok" || n != 3 {
+		t.Fatalf("ip %v attempts %d", got.IP, n)
 	}
 }
 
@@ -227,7 +225,7 @@ func TestNetworkError_Retries(t *testing.T) {
 	c, err := NewClient("test-key", WithMaxRetries(2), WithHTTPClient(&http.Client{
 		Transport: roundTripper(func(*http.Request) (*http.Response, error) {
 			n++
-			return nil, errors.New("dial tcp: connection refused")
+			return nil, errors.New(`Get "https://api-bdc.net/data/user-risk?ip=` + ExampleIP + `&localityLanguage=en": dial tcp: connection refused`)
 		}),
 	}))
 	if err != nil {
@@ -243,6 +241,9 @@ func TestNetworkError_Retries(t *testing.T) {
 	}
 	if strings.Contains(err.Error(), "test-key") {
 		t.Fatal("key in network error")
+	}
+	if strings.Contains(err.Error(), "?") || strings.Contains(err.Error(), ExampleIP) {
+		t.Fatalf("query string leaked into network error: %s", err.Error())
 	}
 }
 
@@ -341,13 +342,35 @@ func TestNullsStayNullAndUnknownNestedField(t *testing.T) {
 	if string(country.Country.Extra["zzNested"]) != `1` {
 		t.Fatalf("nested extra %s", country.Country.Extra["zzNested"])
 	}
+	if country.Country.Name == nil || *country.Country.Name != "Australia" {
+		t.Fatalf("name %v", country.Country.Name)
+	}
+
+	var partial Country
+	if err := json.Unmarshal([]byte(`{"name":null,"isoAlpha2":"AU"}`), &partial); err != nil {
+		t.Fatal(err)
+	}
+	if partial.Name != nil {
+		t.Fatalf("null string became %q", *partial.Name)
+	}
+	if partial.IsoAlpha2 == nil || *partial.IsoAlpha2 != "AU" {
+		t.Fatalf("iso %v", partial.IsoAlpha2)
+	}
 }
 
 func TestDecodeErrorNamesEndpoint(t *testing.T) {
 	c, _ := newClientServer(t, 200, []byte(`{ not json`), 0)
 	_, err := c.IpGeolocation.Get(context.Background(), ExampleIP, nil)
-	if err == nil || !strings.Contains(err.Error(), "ip-geolocation") {
+	var apiErr *APIError
+	if !errors.As(err, &apiErr) || apiErr.Kind != KindServer || !errors.Is(err, ErrServer) {
+		t.Fatalf("decode error must be a server *APIError, got %T %v", err, err)
+	}
+	if !strings.Contains(err.Error(), "ip-geolocation") {
 		t.Fatal(err)
+	}
+	var syntax *json.SyntaxError
+	if !errors.As(err, &syntax) {
+		t.Fatalf("cause not unwrapped: %v", err)
 	}
 }
 

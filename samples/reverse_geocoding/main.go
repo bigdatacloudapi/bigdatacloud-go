@@ -25,19 +25,26 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	fmt.Printf("%s, %s (%s)\n", place.City, place.CountryName, place.CountryCode)
+	fmt.Printf("%s, %s (%s)\n", s(place.City), s(place.CountryName), s(place.CountryCode))
 
 	fmt.Println("\n=== Reverse geocode with timezone ===")
 	withTZ, err := client.ReverseGeocoding.ReverseGeocodeWithTimezone(ctx, bdc.ExampleLatitude, bdc.ExampleLongitude, nil)
 	if err != nil {
 		log.Fatal(err)
 	}
-	fmt.Printf("%s — %s %s\n", withTZ.City, withTZ.TimeZone.IANATimeID, withTZ.TimeZone.UTCOffset)
+	fmt.Printf("%s — %s %s\n", s(withTZ.City), s(withTZ.TimeZone.IANATimeID), s(withTZ.TimeZone.UTCOffset))
 
 	fmt.Println("\n=== Timezone by location ===")
 	tz, err := client.ReverseGeocoding.GetTimezoneByLocation(ctx, bdc.ExampleLatitude, bdc.ExampleLongitude, nil)
 	if err != nil {
 		log.Fatal(err)
 	}
-	fmt.Printf("%s %s %s\n", tz.IANATimeID, tz.DisplayName, tz.LocalTime)
+	fmt.Printf("%s %s %s\n", s(tz.IANATimeID), s(tz.DisplayName), s(tz.LocalTime))
+}
+
+func s(v *string) string {
+	if v == nil {
+		return ""
+	}
+	return *v
 }

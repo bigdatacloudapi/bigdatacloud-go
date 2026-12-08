@@ -28,17 +28,17 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	fmt.Printf("IP:           %s\n", geo.IP)
-	fmt.Printf("City:         %s\n", geo.Location.City)
-	fmt.Printf("Country:      %s (%s)\n", geo.Country.Name, geo.Country.IsoAlpha2)
-	fmt.Printf("Organisation: %s\n", geo.Network.Organisation)
+	fmt.Printf("IP:           %s\n", s(geo.IP))
+	fmt.Printf("City:         %s\n", s(geo.Location.City))
+	fmt.Printf("Country:      %s (%s)\n", s(geo.Country.Name), s(geo.Country.IsoAlpha2))
+	fmt.Printf("Organisation: %s\n", s(geo.Network.Organisation))
 
 	fmt.Println("\n=== With confidence area ===")
 	area, err := client.IpGeolocation.GetWithConfidenceArea(ctx, bdc.ExampleIP, nil)
 	if err != nil {
 		log.Fatal(err)
 	}
-	fmt.Printf("Confidence: %s\n", area.Confidence)
+	fmt.Printf("Confidence: %s\n", s(area.Confidence))
 	for i, ring := range bdc.SplitIntoPolygons(area.ConfidenceArea) {
 		fmt.Printf("  Ring %d: %d points\n", i+1, len(ring))
 	}
@@ -48,7 +48,7 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	fmt.Printf("Threat:   %s\n", full.SecurityThreat)
+	fmt.Printf("Threat:   %s\n", s(full.SecurityThreat))
 	fmt.Printf("Anycast:  %s\n", yn(full.HazardReport.IsAnycast))
 	fmt.Printf("Hosting:  %s\n", num(full.HazardReport.HostingLikelihood))
 
@@ -57,14 +57,14 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	fmt.Printf("%s (%s) %s\n", country.Country.Name, country.Country.IsoAlpha2, country.Country.CallingCode)
+	fmt.Printf("%s (%s) %s\n", s(country.Country.Name), s(country.Country.IsoAlpha2), s(country.Country.CallingCode))
 
 	fmt.Println("\n=== Country info ===")
 	info, err := client.IpGeolocation.GetCountryInfo(ctx, bdc.ExampleCountryCode, lang)
 	if err != nil {
 		log.Fatal(err)
 	}
-	fmt.Printf("%s — %s\n", info.Name, info.IsoNameFull)
+	fmt.Printf("%s — %s\n", s(info.Name), s(info.IsoNameFull))
 
 	fmt.Println("\n=== Hazard report ===")
 	hazard, err := client.IpGeolocation.GetHazardReport(ctx, bdc.ExampleIP)
@@ -78,42 +78,49 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	fmt.Printf("%s — %s\n", risk.Risk, risk.Description)
+	fmt.Printf("%s — %s\n", s(risk.Risk), s(risk.Description))
 
 	fmt.Println("\n=== Network by IP ===")
 	network, err := client.IpGeolocation.GetNetworkByIp(ctx, bdc.ExampleIP, nil)
 	if err != nil {
 		log.Fatal(err)
 	}
-	fmt.Printf("%s %s\n", network.BGPPrefix, network.Organisation)
+	fmt.Printf("%s %s\n", s(network.BGPPrefix), s(network.Organisation))
 
 	fmt.Println("\n=== Timezone by IP ===")
 	tz, err := client.IpGeolocation.GetTimezoneByIp(ctx, bdc.ExampleIP, utc)
 	if err != nil {
 		log.Fatal(err)
 	}
-	fmt.Printf("%s %s\n", tz.IANATimeID, tz.UTCOffset)
+	fmt.Printf("%s %s\n", s(tz.IANATimeID), s(tz.UTCOffset))
 
 	fmt.Println("\n=== Timezone by IANA id ===")
 	byID, err := client.IpGeolocation.GetTimezoneByIanaId(ctx, bdc.ExampleTimeZone, nil)
 	if err != nil {
 		log.Fatal(err)
 	}
-	fmt.Printf("%s %s\n", byID.DisplayName, byID.LocalTime)
+	fmt.Printf("%s %s\n", s(byID.DisplayName), s(byID.LocalTime))
 
 	fmt.Println("\n=== User agent ===")
 	ua, err := client.IpGeolocation.ParseUserAgent(ctx, "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 Version/17.0 Safari/605.1.15")
 	if err != nil {
 		log.Fatal(err)
 	}
-	fmt.Printf("%s on %s (mobile %s)\n", ua.UserAgent, ua.Device, yn(ua.IsMobile))
+	fmt.Printf("%s on %s (mobile %s)\n", s(ua.UserAgent), s(ua.Device), yn(ua.IsMobile))
 
 	fmt.Println("\n=== ASN info ===")
 	asn, err := client.IpGeolocation.GetAsnInfo(ctx, bdc.ExampleASN, nil)
 	if err != nil {
 		log.Fatal(err)
 	}
-	fmt.Printf("%s %s rank %s\n", asn.ASN, asn.Organisation, asn.RankText)
+	fmt.Printf("%s %s rank %s\n", s(asn.ASN), s(asn.Organisation), s(asn.RankText))
+}
+
+func s(v *string) string {
+	if v == nil {
+		return ""
+	}
+	return *v
 }
 
 func yn(v *bool) string {

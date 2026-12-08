@@ -24,12 +24,12 @@ type Client struct {
 	maxRetries int
 	retryBase  time.Duration
 
+	// ownsHTTP is true when NewClient created http. Close uses it so a
+	// transport supplied with WithHTTPClient is left to its owner.
+	ownsHTTP bool
+
 	// IpGeolocation is the IP geolocation group.
 	IpGeolocation *IpGeolocationAPI
-	// IPGeolocation is a compatibility alias for IpGeolocation.
-	//
-	// Deprecated: use IpGeolocation.
-	IPGeolocation *IpGeolocationAPI
 	// NetworkEngineering is the network engineering group.
 	NetworkEngineering *NetworkEngineeringAPI
 	// Verification is the phone and email verification group.
@@ -108,10 +108,9 @@ func NewClient(apiKey string, opts ...Option) (*Client, error) {
 		http:       httpClient,
 		maxRetries: cfg.maxRetries,
 		retryBase:  cfg.retryBase,
+		ownsHTTP:   cfg.httpClient == nil,
 	}
-	ip := &IpGeolocationAPI{c: c}
-	c.IpGeolocation = ip
-	c.IPGeolocation = ip
+	c.IpGeolocation = &IpGeolocationAPI{c: c}
 	c.NetworkEngineering = &NetworkEngineeringAPI{c: c}
 	c.Verification = &VerificationAPI{c: c}
 	c.ReverseGeocoding = &ReverseGeocodingAPI{c: c}
@@ -127,9 +126,15 @@ func NewClientFromEnvironment(opts ...Option) (*Client, error) {
 	return NewClient(key, opts...)
 }
 
-// Close is a no-op. The net/http client reuses its own connection pool.
-// It remains so existing defer client.Close() calls keep compiling.
-func (c *Client) Close() {}
+// Close closes idle keep-alive connections on the transport this client
+// created. A transport supplied with WithHTTPClient is not closed; that
+// client still owns it.
+func (c *Client) Close() {
+	if c == nil || !c.ownsHTTP || c.http == nil {
+		return
+	}
+	c.http.CloseIdleConnections()
+}
 
 // Request performs a GET for a path under /data/ and returns the raw JSON.
 // Optional params are sent as given. The API key is attached as a header.
@@ -192,21 +197,17 @@ func (c *Client) get(ctx context.Context, endpointPath string, params query, des
 		return nil
 	}
 	if err := json.Unmarshal(body, dest); err != nil {
-		return &decodeError{endpoint: endpointPath, err: err}
+		// A malformed or non-JSON body is a server failure. It is not an
+		// invalid request, and it is always an *APIError.
+		return &APIError{
+			Kind:        KindServer,
+			Endpoint:    endpointPath,
+			Description: c.redact("could not decode the response: " + err.Error()),
+			cause:       err,
+		}
 	}
 	return nil
 }
-
-type decodeError struct {
-	endpoint string
-	err      error
-}
-
-func (e *decodeError) Error() string {
-	return "bigdatacloud: could not decode the response from " + e.endpoint + ": " + e.err.Error()
-}
-
-func (e *decodeError) Unwrap() error { return e.err }
 
 type errString string
 

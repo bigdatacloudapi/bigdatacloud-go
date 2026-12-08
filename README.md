@@ -36,7 +36,10 @@ func main() {
     if err != nil { log.Fatal(err) }
     geo, err := client.IpGeolocation.Get(context.Background(), "54.91.86.70", nil)
     if err != nil { log.Fatal(err) }
-    fmt.Println(geo.Country.Name, geo.Location.City)
+    name, city := "", ""
+    if geo.Country.Name != nil { name = *geo.Country.Name }
+    if geo.Location.City != nil { city = *geo.Location.City }
+    fmt.Println(name, city)
 }
 ```
 
@@ -129,7 +132,9 @@ Reverse geocoding uses Adelaide coordinates in the docs sample:
 ```go
 place, err := client.ReverseGeocoding.ReverseGeocode(ctx, -34.93129, 138.59669, nil)
 if err != nil { log.Fatal(err) }
-fmt.Println(place.City, place.CountryName)
+if place.City != nil && place.CountryName != nil {
+    fmt.Println(*place.City, *place.CountryName)
+}
 ```
 
 Runnable copies of all 26 calls are in `samples/`.
@@ -141,13 +146,13 @@ Failures are `*bdc.APIError`. `errors.Is` matches a sentinel, and `errors.As` ex
 | Kind | Sentinel | When |
 |---|---|---|
 | `Configuration` | `ErrConfiguration` | Missing key, or a value rejected before the request |
-| `InvalidKey` | `ErrInvalidKey` | 403 whose description indicates a bad or missing key, and HTTP 401 |
-| `QuotaExceeded` | `ErrQuotaExceeded` | 403 whose description indicates a quota or limit |
-| `AccessDenied` | `ErrAccessDenied` | 403 that matches neither of those |
+| `InvalidKey` | `ErrInvalidKey` | 403 whose description is "access denied or your quota limit has been exceeded" |
+| `QuotaExceeded` | `ErrQuotaExceeded` | 403 whose description contains both "monthly" and "reached" |
+| `AccessDenied` | `ErrAccessDenied` | Any other 403 |
 | `NotFound` | `ErrNotFound` | 404 |
-| `InvalidRequest` | `ErrInvalidRequest` | 400, 405, 406, and other 4xx |
-| `Server` | `ErrServer` | 5xx after retries |
-| `Network` | `ErrNetwork` | Connection failure or timeout |
+| `InvalidRequest` | `ErrInvalidRequest` | 400, 401, 405, 406, and other 4xx |
+| `Server` | `ErrServer` | 5xx after retries, or a response that is not valid JSON |
+| `Network` | `ErrNetwork` | Connection failure or timeout. The query string is omitted |
 
 Only idempotent GETs are retried, and only on a network error or HTTP 500, 502, 503, or 504. The wait is exponential with jitter, at most `maxRetries` extra attempts.
 
@@ -160,7 +165,7 @@ if errors.As(err, &apiErr) { log.Printf("%s %d %s", apiErr.Kind, apiErr.StatusCo
 
 ## Raw and extra fields
 
-Every response object keeps the original JSON on `Raw` and any key the typed model does not know on `Extra` (nested objects included). A field added by the API is readable the day it ships. Missing booleans and numbers stay nil. They are never turned into false or 0.
+Every response object keeps the original JSON on `Raw` and any key the typed model does not know on `Extra` (nested objects included). A field added by the API is readable the day it ships. Missing booleans, numbers, and strings stay nil. A JSON null never becomes false, 0, or an empty string. `totalAddresses`, `totalAnnounced`, and `size` are `*BigCount` values, so an IPv6 count larger than 64 bits is kept exactly.
 
 ```go
 fmt.Println(string(geo.Extra["someFutureField"]))
@@ -186,7 +191,7 @@ API documentation: [bigdatacloud.com/docs](https://www.bigdatacloud.com/docs).
 ```bash
 go build ./... && go vet ./...
 go test ./...
-python3 scripts/sdk_coverage_check.py --manifest endpoints.json --src bigdatacloud --docs README.md --docs samples
+python3 scripts/sdk_coverage_check.py --manifest endpoints.json --src bigdatacloud --docs README.md --docs samples --docs testdata
 ```
 
 `go build ./... && go vet ./...` is the local release dry run. The release workflow builds and vets on a `v*` tag and then waits on the GitHub environment `release`. The module proxy serves the tag itself; nothing is uploaded to a registry from this repository.

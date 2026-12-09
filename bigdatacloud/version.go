@@ -12,7 +12,7 @@ const Version = "0.2.0"
 // ExampleIP is the sample IPv4 address used by live tests and sample programs.
 const ExampleIP = "54.91.86.70"
 
-// Further sample values used by the sample programs. They match the public docs.
+// Example values used in samples and tests.
 const (
 	ExampleASN       = "AS14618"
 	ExampleLatitude  = -34.93129

@@ -30,6 +30,7 @@ The release tag for 0.2.0 is `v0.2.0` and is not created by this change.
 - Optional parameters are omitted unless the caller sets them. `GetReceivingFrom` and `GetTransitTo` still send `batchSize` (default 10) and `offset` (default 0).
 - Calls that gained options now take an options struct: `Get`, `GetFull`, `GetWithConfidenceArea`, `GetCountryInfo`, `GetReceivingFrom`, `GetTransitTo`, `GetTorExitNodes`, `ValidatePhone`, `ReverseGeocode`, `ReverseGeocodeWithTimezone`, and `GetTimezoneByLocation`.
 - `ValidatePhoneByIp` treats `ip` as optional. Omitting it lets the server use the caller address. Pass the end user's address when the call is made from your server.
+- The sample phone number is `+61491570006` with country code `au`. It is an ACMA fictional mobile reserved for creative works. The country-info sample stays `AU`.
 - CI runs on Go 1.26 and 1.27.
 - The `0.1.1` constant is replaced by `0.2.0`.
 - HTTP 403 is `QuotaExceeded` only when the description contains both "monthly" and "reached". The generic access-denied sentence ("access denied or your quota limit has been exceeded", or the same sentence without "been") is `InvalidKey`. Any other 403 is `AccessDenied`.

@@ -14,14 +14,18 @@ const ExampleIP = "54.91.86.70"
 
 // Further sample values used by the sample programs. They match the public docs.
 const (
-	ExampleASN          = "AS14618"
-	ExampleLatitude     = -34.93129
-	ExampleLongitude    = 138.59669
-	ExampleCIDR         = "8.0.0.0/8"
-	ExampleTimeZone     = "Australia/Sydney"
-	ExampleEmail        = "support@bigdatacloud.com"
-	ExamplePhone        = "201+867-5309"
-	ExamplePhoneCountry = "us"
+	ExampleASN       = "AS14618"
+	ExampleLatitude  = -34.93129
+	ExampleLongitude = 138.59669
+	ExampleCIDR      = "8.0.0.0/8"
+	ExampleTimeZone  = "Australia/Sydney"
+	ExampleEmail     = "support@bigdatacloud.com"
+	// ExamplePhone is the ACMA fictional mobile reserved for creative works.
+	// It is always in international form. ExamplePhoneCountry is the matching
+	// country code. ExampleCountryCode is the sample for country info and is
+	// independent of the phone.
+	ExamplePhone        = "+61491570006"
+	ExamplePhoneCountry = "au"
 	ExampleCountryCode  = "AU"
 )
 

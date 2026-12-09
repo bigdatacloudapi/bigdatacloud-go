@@ -89,6 +89,7 @@ These names still compile and call the canonical method. Each one carries a `Dep
 ### Security
 
 - The API key is no longer sent as a query parameter. Where a response or error would have included the key, it is replaced with `[redacted]`. Nothing of the key is kept.
+- Formatting a client, including a copied value with `%+v` or `%#v`, does not print the API key.
 - Network error text no longer includes the request query string.
 
 ## [0.1.1] - 2026-07-30

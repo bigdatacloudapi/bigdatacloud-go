@@ -157,7 +157,7 @@ func TestKeyHygiene(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	printed := fmt.Sprintf("%v %+v %#v %s", c, c, c, c)
+	printed := fmt.Sprintf("%v %+v %#v %s %v %+v %#v", c, c, c, c, *c, *c, *c)
 	if strings.Contains(printed, secret) {
 		t.Fatalf("key in fmt output %s", printed)
 	}

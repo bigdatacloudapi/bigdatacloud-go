@@ -19,12 +19,16 @@ const (
 	maxBackoff       = 2 * time.Second
 )
 
+// secret keeps the API key out of fmt output. A copied Client value prints
+// this pointer as an address, including with %+v and %#v.
+type secret struct{ v string }
+
 // Client is the BigDataCloud API client. Create it with NewClient or
 // NewClientFromEnvironment and reuse it. It is safe for concurrent use.
 //
 // The API key is not included in fmt output or JSON encoding.
 type Client struct {
-	apiKey     string
+	apiKey     *secret
 	baseURL    string
 	http       *http.Client
 	maxRetries int
@@ -126,7 +130,7 @@ func NewClient(apiKey string, opts ...Option) (*Client, error) {
 	}
 	httpClient, owns := httpClientFor(cfg)
 	c := &Client{
-		apiKey:     apiKey,
+		apiKey:     &secret{v: apiKey},
 		baseURL:    cfg.baseURL,
 		http:       httpClient,
 		maxRetries: cfg.maxRetries,
@@ -304,7 +308,7 @@ func (c *Client) once(ctx context.Context, endpointPath string, params map[strin
 	}
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("User-Agent", userAgent)
-	req.Header.Set(apiKeyHeader, c.apiKey)
+	req.Header.Set(apiKeyHeader, c.key())
 	resp, err := c.http.Do(req)
 	if err != nil {
 		return nil, 0, err
@@ -369,11 +373,19 @@ func (c *Client) networkErr(endpoint string, err error) *APIError {
 	return networkErr(endpoint, err, c.redact)
 }
 
+func (c *Client) key() string {
+	if c == nil || c.apiKey == nil {
+		return ""
+	}
+	return c.apiKey.v
+}
+
 func (c *Client) redact(s string) string {
-	if c == nil || c.apiKey == "" || s == "" || !strings.Contains(s, c.apiKey) {
+	key := c.key()
+	if key == "" || s == "" || !strings.Contains(s, key) {
 		return s
 	}
-	return strings.ReplaceAll(s, c.apiKey, "[redacted]")
+	return strings.ReplaceAll(s, key, "[redacted]")
 }
 
 func normaliseDataPath(endpointPath string) (string, error) {

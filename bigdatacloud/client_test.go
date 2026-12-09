@@ -128,7 +128,7 @@ func TestNewClient_GroupsAndUserAgent(t *testing.T) {
 }
 
 func TestErrors_MappingAndNoKeyLeak(t *testing.T) {
-	const secret = "abcdSECRETVALUE"
+	const keyText = "abcdSECRETVALUE"
 	cases := []struct {
 		name     string
 		status   int
@@ -150,9 +150,9 @@ func TestErrors_MappingAndNoKeyLeak(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			body := strings.ReplaceAll(tc.body, "invalid api key", "invalid api key "+secret)
+			body := strings.ReplaceAll(tc.body, "invalid api key", "invalid api key "+keyText)
 			c, rec := newClientServer(t, tc.status, []byte(body), 0)
-			c.apiKey = secret
+			c.apiKey = &secret{v: keyText}
 			_, err := c.IpGeolocation.Get(context.Background(), ExampleIP, nil)
 			var apiErr *APIError
 			if !errors.As(err, &apiErr) {
@@ -164,7 +164,7 @@ func TestErrors_MappingAndNoKeyLeak(t *testing.T) {
 			if apiErr.StatusCode != tc.status {
 				t.Fatalf("status %d", apiErr.StatusCode)
 			}
-			if strings.Contains(err.Error(), secret) || strings.Contains(apiErr.Body, secret) || strings.Contains(apiErr.Description, secret) {
+			if strings.Contains(err.Error(), keyText) || strings.Contains(apiErr.Body, keyText) || strings.Contains(apiErr.Description, keyText) {
 				t.Fatalf("key leaked: %s body %s", err.Error(), apiErr.Body)
 			}
 			if len(rec.snapshot()) != 1 {

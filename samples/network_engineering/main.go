@@ -1,84 +1,113 @@
-// BigDataCloud — Network Engineering Sample
-// Run: BIGDATACLOUD_API_KEY=your-key go run samples/network_engineering/main.go
+// Network engineering sample. Every method in the group is called.
+//
+//	BIGDATACLOUD_API_KEY=your-key go run samples/network_engineering/main.go
 package main
 
 import (
 	"context"
 	"fmt"
 	"log"
+	"strconv"
 
 	bdc "github.com/bigdatacloudapi/bigdatacloud-go/bigdatacloud"
 )
 
 func main() {
 	client, err := bdc.NewClientFromEnvironment()
-	if err != nil { log.Fatal(err) }
+	if err != nil {
+		log.Fatal(err)
+	}
 	defer client.Close()
 	ctx := context.Background()
+	lang := "en"
+	page := int64(5)
+	var offset int64
 
-	// 1. ASN Info Full
-	fmt.Println("=== ASN Info Extended (AS13335) ===")
-	asn, err := client.NetworkEngineering.GetASNInfoFull(ctx, "AS13335", "en")
-	if err != nil { log.Fatal(err) }
-	fmt.Printf("ASN:              %s\n", asn.ASN)
-	fmt.Printf("Organisation:     %s\n", asn.Organisation)
-	fmt.Printf("Total Receiving:  %d\n", asn.TotalReceivingFrom)
-	fmt.Printf("Total Transit To: %d\n", asn.TotalTransitTo)
-	fmt.Printf("IPv4 Addresses:   %d\n", asn.TotalIPv4Addresses)
-	fmt.Printf("Rank:             %s\n", asn.RankText)
-	if len(asn.ReceivingFrom) > 0 {
-		fmt.Println("Upstream providers (top 3):")
-		for i, peer := range asn.ReceivingFrom {
-			if i >= 3 { break }
-			fmt.Printf("  %s — %s (%s)\n", peer.ASN, peer.Organisation, peer.RegisteredCountry)
-		}
+	fmt.Println("=== ASN info full ===")
+	full, err := client.NetworkEngineering.GetAsnInfoFull(ctx, bdc.ExampleASN, &bdc.AsnFullOptions{LocalityLanguage: lang})
+	if err != nil {
+		log.Fatal(err)
 	}
+	fmt.Printf("%s %s receiving %s transit %s\n", s(full.ASN), s(full.Organisation), num(full.TotalReceivingFrom), num(full.TotalTransitTo))
 
-	// 2. Receiving From (paginated)
-	fmt.Println("\n=== ASN Receiving From (page 1) ===")
-	rf, err := client.NetworkEngineering.GetReceivingFrom(ctx, "AS13335", 5, 0, "en")
-	if err != nil { log.Fatal(err) }
-	fmt.Printf("Total: %d\n", rf.TotalReceivingFrom)
-	for _, peer := range rf.ReceivingFrom {
-		fmt.Printf("  %s — %s\n", peer.ASN, peer.Organisation)
+	fmt.Println("\n=== Receiving from ===")
+	receiving, err := client.NetworkEngineering.GetReceivingFrom(ctx, bdc.ExampleASN, &bdc.PeerPageOptions{
+		BatchSize: &page, Offset: &offset, LocalityLanguage: lang,
+	})
+	if err != nil {
+		log.Fatal(err)
 	}
+	fmt.Printf("page %d of %s\n", len(receiving.ReceivingFrom), num(receiving.TotalReceivingFrom))
 
-	// 3. BGP Prefixes
-	fmt.Println("\n=== BGP Prefixes (AS13335, first 5) ===")
-	prefixes, err := client.NetworkEngineering.GetBGPPrefixes(ctx, "AS13335", true, 5, 0)
-	if err != nil { log.Fatal(err) }
-	fmt.Printf("Total: %d\n", prefixes.Total)
-	for _, p := range prefixes.Prefixes {
-		fmt.Printf("  %s  %s — %s\n", p.BGPPrefix, p.BGPPrefixNetworkAddress, p.BGPPrefixLastAddress)
+	fmt.Println("\n=== Transit to ===")
+	transit, err := client.NetworkEngineering.GetTransitTo(ctx, bdc.ExampleASN, &bdc.PeerPageOptions{
+		BatchSize: &page, Offset: &offset, LocalityLanguage: lang,
+	})
+	if err != nil {
+		log.Fatal(err)
 	}
+	fmt.Printf("page %d of %s\n", len(transit.TransitTo), num(transit.TotalTransitTo))
 
-	// 4. Networks by CIDR
+	fmt.Println("\n=== ASN rank list ===")
+	ranks, err := client.NetworkEngineering.GetAsnRankList(ctx, &bdc.RankListOptions{
+		BatchSize: &page, Offset: &offset, Sort: "rank", Order: "asc", LocalityLanguage: lang,
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Printf("total %s, this page %d\n", num(ranks.Total), len(ranks.ASNs))
+
+	fmt.Println("\n=== BGP prefixes ===")
+	v4 := true
+	prefixes, err := client.NetworkEngineering.GetBgpPrefixes(ctx, &bdc.BgpPrefixOptions{
+		Asn: bdc.ExampleASN, IsV4: &v4, BatchSize: &page, Offset: &offset, LocalityLanguage: lang,
+	})
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Printf("total %s, this page %d\n", num(prefixes.Total), len(prefixes.Prefixes))
+
+	fmt.Println("\n=== IPv4 address space ===")
+	stats, err := client.NetworkEngineering.GetAddressSpaceStatsIpv4(ctx)
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Printf("addresses %s announced %s bogon %s\n", count(stats.TotalAddresses), count(stats.TotalAnnounced), num(stats.TotalBogon))
+
 	fmt.Println("\n=== Networks by CIDR ===")
-	net, err := client.NetworkEngineering.GetNetworksByCIDR(ctx, "1.1.1.0/24", "en")
-	if err != nil { log.Fatal(err) }
-	fmt.Printf("CIDR:   %s\n", net.CIDR)
-	fmt.Printf("Parent: %s\n", net.Parent)
-	if net.Network != nil {
-		fmt.Printf("Organisation: %s\n", net.Network.Organisation)
-		fmt.Printf("Registry:     %s\n", net.Network.Registry)
-		fmt.Printf("Country:      %s\n", net.Network.RegisteredCountryName)
+	networks, err := client.NetworkEngineering.GetNetworksByCidr(ctx, bdc.ExampleCIDR, &bdc.CidrOptions{LocalityLanguage: lang})
+	if err != nil {
+		log.Fatal(err)
 	}
+	fmt.Printf("%s parent %s organisation %s\n", s(networks.CIDR), s(networks.Parent), s(networks.Network.Organisation))
 
-	// 5. ASN Rank List
-	fmt.Println("\n=== Top 5 ASNs by IPv4 Space ===")
-	ranks, err := client.NetworkEngineering.GetASNRankList(ctx, 5, 0)
-	if err != nil { log.Fatal(err) }
-	fmt.Printf("Total ASNs: %d\n", ranks.Total)
-	for _, a := range ranks.ASNs {
-		fmt.Printf("  #%d %s — %s (%s) — %d IPs\n", a.Rank, a.ASN, a.Organisation, a.RegisteredCountry, a.TotalIPv4Addresses)
+	fmt.Println("\n=== Tor exit nodes ===")
+	nodes, err := client.NetworkEngineering.GetTorExitNodes(ctx, &bdc.TorListOptions{
+		BatchSize: &page, Offset: &offset, Sort: "ip", Order: "asc", LocalityLanguage: lang,
+	})
+	if err != nil {
+		log.Fatal(err)
 	}
+	fmt.Printf("total %s, this page %d\n", num(nodes.Total), len(nodes.Nodes))
+}
 
-	// 6. Tor Exit Nodes
-	fmt.Println("\n=== Tor Exit Nodes (first 5) ===")
-	tor, err := client.NetworkEngineering.GetTorExitNodes(ctx, 5, 0)
-	if err != nil { log.Fatal(err) }
-	fmt.Printf("Total active nodes: %d\n", tor.Total)
-	for _, node := range tor.Nodes {
-		fmt.Printf("  %s — %s (%s)\n", node.IP, node.CountryName, node.CountryCode)
+func s(v *string) string {
+	if v == nil {
+		return ""
 	}
+	return *v
+}
+
+func num(v *int64) string {
+	if v == nil {
+		return "unknown"
+	}
+	return strconv.FormatInt(*v, 10)
+}
+
+func count(v *bdc.BigCount) string {
+	if v == nil {
+		return "unknown"
+	}
+	return v.String()
 }

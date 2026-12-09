@@ -1,0 +1,46 @@
+# Prepares a Go release. Nothing is uploaded: the module proxy serves a
+# public tag by itself. The publish job is gated by the GitHub environment
+# "release" so a person can review the tag before treating it as released.
+# Pushing the tag is what makes the module fetchable. Do not push a tag
+# until that review is intended.
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: "1.26"
+      - run: go test ./...
+      - run: go vet ./...
+      - name: Confirm the tag matches Version
+        run: |
+          ver=$(sed -n 's/^const Version = "\(.*\)"$/\1/p' bigdatacloud/version.go)
+          tag="${GITHUB_REF_NAME#v}"
+          if [ "$tag" != "$ver" ]; then
+            echo "tag ${GITHUB_REF_NAME} does not match Version ${ver}"
+            exit 1
+          fi
+      - run: python3 scripts/sdk_coverage_check.py --manifest endpoints.json --src bigdatacloud --docs README.md --docs samples --docs testdata --docs CHANGELOG.md
+
+  publish:
+    needs: test
+    runs-on: ubuntu-latest
+    environment: release
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: "1.26"
+      - name: Confirm the module builds
+        run: go build ./... && go vet ./...

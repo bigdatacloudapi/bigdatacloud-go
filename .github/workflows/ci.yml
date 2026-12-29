@@ -46,6 +46,8 @@ jobs:
 
   live:
     name: live
+    # Pull requests skip this job: fork PRs cannot read repository secrets.
+    # Schedule, workflow_dispatch, and pushes to main require the key.
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
     runs-on: ubuntu-latest
     steps:
@@ -53,13 +55,16 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version: "1.26"
+      - name: Require API key
+        env:
+          BIGDATACLOUD_API_KEY: ${{ secrets.BIGDATACLOUD_API_KEY }}
+        run: |
+          if [ -z "${BIGDATACLOUD_API_KEY}" ]; then
+            echo "::error::BIGDATACLOUD_API_KEY is not set. Live tests are required on schedule, workflow_dispatch, and pushes to main. Configure the repository or organization secret and re-run."
+            exit 1
+          fi
       - name: Live tests
         env:
           BIGDATACLOUD_API_KEY: ${{ secrets.BIGDATACLOUD_API_KEY }}
           BIGDATACLOUD_LIVE: "1"
-        run: |
-          if [ -z "${BIGDATACLOUD_API_KEY}" ]; then
-            echo "BIGDATACLOUD_API_KEY is not set; skipping live tests."
-            exit 0
-          fi
-          go test ./... -count=1
+        run: go test ./... -count=1
